@@ -226,6 +226,8 @@ extension Parameters {
   private var timedOperation: PrinterOperation?
   /// Timed sends completed in the current run.
   private var timedSends = 0
+  /// The count last written to the log for the current run.
+  private var timedLogged = 0
   private var action: Task<Error?, Never>?
   private var opened: [Session] = []
   private var timer: Task<Void, Never>?
@@ -946,6 +948,7 @@ extension Parameters {
       // monitor accepted later.
       timedOperation = operation
       timedSends = 0
+      timedLogged = 0
       sendEvery = every
       nextSend = .now + every
       repeating = true
@@ -1025,6 +1028,9 @@ extension Parameters {
         if repeating && timedSends > 0 { stoppedRepeating(error) } else { problem(error) }
       }
     }
+    // Every other end of a timed send (the window closing, the printer unplugged) still says
+    // how many sends completed.
+    if repeating { reportTimedStop() }
     await printer?.stop()
   }
 
@@ -1048,16 +1054,21 @@ extension Parameters {
     stoppedRepeating(refused)
   }
 
-  /// Stop was clicked: say how many sends completed.
+  /// The timed send stopped (Stop, the window closing, the printer unplugged): say how many
+  /// sends completed, in the footer and once per count in the traffic log.
   private func reportTimedStop() {
     guard timedSends > 0 else { return }
     notice = String(format: L("Timed send stopped. Sends completed: %lld."), Int64(timedSends))
+    guard timedLogged != timedSends, let notice else { return }
+    timedLogged = timedSends
+    connection.log.append(.info, Data(), note: notice)
   }
 
   /// The timed send stopped after some sends: say how many, never “nothing was sent”.
   private func stoppedRepeating(_ error: Error) {
     guard timedSends > 0 else { return problem(error) }
-    if error as? OperationRefused == .windowClosed { return }
+    if error as? OperationRefused == .windowClosed { return reportTimedStop() }
+    timedLogged = timedSends
     let reason = error is OperationRefused ? POSAppModel.reason(error) : explanation(error)
     alert = String(format: L("Timed send stopped. Sends completed: %lld."), Int64(timedSends)) + " " + reason
     connection.log.append(.error, Data(), note: alert)

@@ -156,3 +156,39 @@ private final class OpenCount: @unchecked Sendable {
         }
     }
 }
+
+// MARK: - Review of 4d31e6e
+
+extension FollowUpTests {
+    /// N4: closing the window during a timed send writes the count to the log and keeps it
+    /// as the notice.
+    func testClosingTheWindowKeepsTheTimedSendCount() async throws {
+        let w = Wire(), a = g80(w)
+        a.g80.editor = "Q"
+        a.g80.interval = "20"
+        a.g80.toggleTimer(send: true)
+        guard await eventually(.seconds(3), { w.writes.count >= 2 }) else { return XCTFail() }
+        a.windowClosed()
+        await a.windowLifecycleSettled()
+        let count = w.writes.filter { $0.hasSuffix(" 51") }.count
+        let text = "Timed send stopped. Sends completed: \(count)."
+        XCTAssertEqual(a.g80.notice, text)
+        XCTAssertTrue(a.log.entries.contains { $0.note == text }, "\(a.log.entries.compactMap(\.note))")
+    }
+
+    /// N4: Stop writes the count to the log too.
+    func testStoppingATimedSendLogsTheCount() async throws {
+        let w = Wire(), a = g80(w)
+        a.g80.editor = "Q"
+        a.g80.interval = "10"
+        a.g80.toggleTimer(send: true)
+        guard await eventually(.seconds(3), { w.writes.filter { $0.hasSuffix(" 51") }.count >= 2 }) else { return XCTFail() }
+        a.g80.toggleTimer(send: true)
+        let stopped = await eventually { !a.g80.timing }
+        XCTAssertTrue(stopped)
+        let count = w.writes.filter { $0.hasSuffix(" 51") }.count
+        let text = "Timed send stopped. Sends completed: \(count)."
+        let logged = await eventually { a.log.entries.last { $0.note?.hasPrefix("Timed send stopped") == true }?.note == text }
+        XCTAssertTrue(logged, "\(a.log.entries.compactMap(\.note))")
+    }
+}
