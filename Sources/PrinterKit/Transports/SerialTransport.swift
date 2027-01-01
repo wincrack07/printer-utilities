@@ -218,6 +218,44 @@ final class SerialChannel: ByteChannel {
 
     func discardInput() throws { try flush(true, false) }
 
+    /// Set once a drain did not finish: the channel is closed instead of reused.
+    private var stalled = false
+    var usable: Bool { !stalled }
+
+    /// Wait for output still queued in the driver, up to `timeout`. tcdrain has no timeout, so
+    /// a helper thread runs it; if it does not return in time the channel becomes unusable and
+    /// its close (``closeChannel()``) discards the stalled output, which releases the helper.
+    func drain(timeout: TimeInterval) throws {
+        let fd = self.fd
+        let done = DispatchSemaphore(value: 0)
+        let result = DrainResult()
+        let thread = Thread {
+            while true {
+                if tcdrain(fd) == 0 { result.set(0); break }
+                if errno != EINTR { result.set(errno); break }
+            }
+            done.signal()
+        }
+        thread.name = "PrinterKit.Serial.drain"
+        thread.start()
+        guard done.wait(timeout: .now() + max(0, timeout)) == .success else {
+            stalled = true
+            throw TransportError.timeout(operation: .write, expected: 0, count: 0, transferred: Data())
+        }
+        if result.code != 0 {
+            stalled = true
+            throw TransportError.posix("tcdrain", result.code)
+        }
+    }
+
+    /// The helper thread's tcdrain result.
+    private final class DrainResult: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Int32 = 0
+        func set(_ code: Int32) { lock.withLock { value = code } }
+        var code: Int32 { lock.withLock { value } }
+    }
+
     /// Closing a nonblocking terminal discards its queued output, so drain it
     /// first. tcdrain has no timeout and blocks while CTS holds output back, so a
     /// helper thread drains, restores the settings and closes. The descriptor is

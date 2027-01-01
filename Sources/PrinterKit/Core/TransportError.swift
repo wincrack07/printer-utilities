@@ -52,22 +52,34 @@ public enum TransportError: Error, Equatable, Sendable {
     case writeOnly(String)
 }
 
-/// A frame (``WriteOptions/frame``) stopped after part of it reached the device: `sent` of
-/// `total` bytes were written, then `reason` stopped the rest. The device may be waiting for
-/// the missing bytes and read what follows as part of the frame.
+/// A frame (``WriteOptions/frame``) ended without every byte confirmed: `sent` of `total`
+/// bytes were written, then `reason` stopped the rest. The device may be waiting for the
+/// missing bytes and read what follows as part of the frame.
 public struct FrameInterrupted: Error, Sendable {
-    /// Bytes of the frame written.
+    /// Bytes of the frame written. Meaningless when ``deliveryUnknown``.
     public let sent: Int
     /// Bytes in the frame.
     public let total: Int
     /// Why it stopped: a transport error or the deadline, never cancellation.
     public let reason: any Error
+    /// The transport cannot tell how much arrived: the first write failed after it may have
+    /// handed bytes to the device, or the bytes were written but never drained.
+    public let deliveryUnknown: Bool
 
     /// A frame that stopped after `sent` of `total` bytes.
     public init(sent: Int, total: Int, reason: any Error) {
         self.sent = sent
         self.total = total
         self.reason = reason
+        deliveryUnknown = false
+    }
+
+    /// A frame of `total` bytes of which an unknown part arrived.
+    public init(unknownOf total: Int, reason: any Error) {
+        sent = 0
+        self.total = total
+        self.reason = reason
+        deliveryUnknown = true
     }
 }
 

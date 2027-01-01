@@ -33,6 +33,9 @@ protocol ByteChannel: AnyObject {
     var usable: Bool { get }
     /// A full logical write has completed.
     func didWrite()
+    /// Waits until bytes the driver still buffers have left, or throws after `timeout`. A
+    /// frame reports success only after this returned.
+    func drain(timeout: TimeInterval) throws
     /// Drops pending input.
     func discardInput() throws
     /// Releases the OS resources. Called once.
@@ -42,6 +45,7 @@ protocol ByteChannel: AnyObject {
 extension ByteChannel {
     var usable: Bool { true }
     func didWrite() {}
+    func drain(timeout: TimeInterval) throws {}
 }
 
 /// Relative deadlines use the monotonic clock, independent of wall clock changes.
@@ -56,8 +60,11 @@ let ioSlice: TimeInterval = 0.25
 
 /// The shared write/read algorithms, independent of the physical link.
 enum ChannelIO {
-    /// Writes all of `data`, honoring chunking, delays and the deadline. A frame that stops
-    /// after its first byte throws ``FrameInterrupted``.
+    /// Writes all of `data`, honoring chunking, delays and the deadline. A frame is drained
+    /// within the same deadline before it returns. A frame that fails in any way throws
+    /// ``FrameInterrupted``: with the count when bytes were confirmed, with an unknown delivery
+    /// when its first write failed (it may have handed bytes to the device before the failure)
+    /// or the drain did not finish.
     static func write(_ data: Data,
                       to channel: ByteChannel,
                       options: WriteOptions,
@@ -73,8 +80,14 @@ enum ChannelIO {
             try write(data, offset: &offset, chunk: chunk, delay: delay, deadline: deadline, to: channel,
                       options: options, flag: flag, log: log)
         } catch {
-            if options.frame, offset > 0 { throw FrameInterrupted(sent: offset, total: total, reason: error) }
-            throw error
+            guard options.frame else { throw error }
+            if offset > 0 { throw FrameInterrupted(sent: offset, total: total, reason: error) }
+            throw FrameInterrupted(unknownOf: total, reason: error)
+        }
+        if options.frame {
+            do { try channel.drain(timeout: max(0, deadline.remaining)) } catch {
+                throw FrameInterrupted(unknownOf: total, reason: error)
+            }
         }
         channel.didWrite()
     }
