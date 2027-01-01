@@ -41,11 +41,15 @@ stays empty.
 
 ## 4. One short line of text
 
-Type one short line of text in POS Printer Test and send it.
+In POS Printer Test's content area, set exactly this: content tab 1, **HEX** off, **Rep** 1,
+**No.** off, **Timestamp** off. Type `TEST`, press Return so the text ends with a new line,
+and click **Print**. Then connect the hex console and send `54 45 53 54 0A` (“TEST” and a
+line feed).
 
-Expect: one line prints; the console shows the bytes sent.
+Expect: each prints one line. The console shows `54 45 53 54 0D 0A` for Print (the text
+area ends lines with CR LF) and `54 45 53 54 0A` for the console.
 
-Write down: whether it printed once and only once. Then wait 10 seconds without doing
+Write down: whether each printed once and only once. Then wait 10 seconds without doing
 anything (the app closes an idle USB port after 5 seconds) and write down whether the
 printer reacts. Switch to the other tool and back and confirm nothing prints.
 
@@ -68,6 +72,9 @@ Expect: the values are the first printer's, not the second's.
 
 Write down: which printer the bar selects when the second one arrives.
 
+Unplug the second printer. Before anything else, check that the bar names the printer you
+mean (its serial number, or its USB location when it has none) and select it again if not.
+
 ## 6. Network and serial
 
 Use an isolated network (a switch or router with only the Mac and the printer) and settings
@@ -82,24 +89,65 @@ behaves differently from USB.
 
 ## 7. One stored setting you can undo
 
-Pick one setting you can set back, such as print density. Read it and write down its value.
-Change it, read it back, set it back to the value you wrote down, and read it again.
+Use print density. In G80 Utility's Parameter Setting, read it and write down its value.
+Change it with the **Set** button on the density row only, read it back, set it back to
+the value you wrote down, and read it again. Do not use **Write selected** for this: it
+writes every checked field, can generate a new MAC address and writes the software DIP
+switches with the baud, so it is not a first test. On a POS printer, use Home's **Set**
+on Print density; it cannot be read back, so check the next print instead.
 
 Expect: each read shows the value you set.
 
 Write down: the three values read.
 
-Then, one at a time: download a logo and print it, erase it; cut the paper; open the cash
-drawer. Write down the result of each.
+Then, one at a time: cut the paper; open the cash drawer. Write down the result of each.
+
+Logos come last, and only if the logos stored in the printer are expendable or you have
+them saved elsewhere: downloading replaces every stored logo. Download one, print it, erase
+it, and write down each result. Do not switch the printer off or close the app while a logo
+is being sent.
 
 ## 8. Settings that can cut you off
 
-Change the IP address, the USB mode or the baud rate only if you know how to get back: the
-printer's reset procedure, a second connection that still works, or the manual. Write down
-the old value first, and how you will restore it.
+Before this step, have all of these ready:
+
+- The button reset procedure for your exact model, from its manual or vendor. G80
+  Utility's **Factory default** does not restore factory values: it clears the counters,
+  writes the settings currently in the form and prints the long self-test
+  ([SPEC.md](specs/g80/SPEC.md#maintenance-and-factory), line 253).
+- Written down from a read or the self-test page: DHCP on or off, MAC address, USB mode,
+  baud rate and the DIP switch state (software or hardware, and each switch).
+- A second way to reach the printer that you have already tried (USB and network, or
+  serial).
+- An unused IP address on the isolated network, reserved for the printer.
+
+Change the IP address, the USB mode or the baud rate one at a time. Write down the old value
+first, and how you will restore it. After a new address, Home follows it only once the
+printer answers there; if it says it is still using the old one, switch the printer off and
+on and use Find.
+
+Do not test Wi-Fi credentials in the first session.
 
 Firmware: only on a spare printer, with firmware you have verified for that exact model and
 a power supply that will not be unplugged. Before flashing anything, put the printer in
 bootloader mode, open G80 Utility's Firmware tab and write down the device it shows, with
 the vendor and product IDs from System Information › USB, without opening a file or
 flashing. If it is not what you expect, stop there.
+
+## What only a real printer can answer
+
+The fakes cannot tell us these. Please report each one you can observe, with the model and
+firmware version:
+
+- Whether the G80's probe replies and read replies match what the parsers expect, and every
+  field reads back without “Some values were not understood”.
+- Whether the density levels map to what prints, and whether each software DIP switch acts
+  as labelled (the polarity of Cutter, Beeper and Prohibit Chinese).
+- If a logo definition is interrupted (unplugged mid-transfer), whether the printer
+  recovers by itself or needs switching off and on.
+- Whether a POS printer keeps a multi-image logo definition sent over separate TCP
+  connections.
+- Whether a G80 answers at a new IP address immediately, or only after a restart.
+- Whether the USB port behaves after the app closes it when idle, whether serial flow
+  control works, and the results of the cutter, drawer and, on a spare printer only,
+  bootloader recovery.
