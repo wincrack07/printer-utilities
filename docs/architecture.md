@@ -19,7 +19,13 @@ fake transports (no device is opened).
 
 ## One window
 
-The sidebar switches between G80 Utility and POS Printer Test. A toolbar segmented
+The sidebar holds Home and, under Advanced, G80 Utility and POS Printer Test. The app opens
+on Home unless `-tool` names a tool; View › Home (⌘0) returns to it. Home is refused while a
+firmware flash pins G80 Utility. Home's views are in `Apps/PrinterUtilities/Home`, its
+model (`HomeModel`, owned by `AppModel.home`) and its job-to-command map (`HomeJobs.swift`)
+in `Sources/PrinterUtilitiesModel/Home`; [home.md](home.md) lists what each card sends.
+
+Between G80 Utility and POS Printer Test, a toolbar segmented
 control was tried first: at the existing window widths it pushed G80's six tabs into the
 toolbar's overflow menu. The sidebar keeps every tab visible. Above the tool sits the one connection bar
 (`SharedConnectionBar`): USB, Serial or Network; the USB printer picker (product,
@@ -40,6 +46,11 @@ reads the live selection through `AppModel.resolve(_:)` only when it accepts or 
 operation. A change of the POS settings (an import, Port Settings) is applied in one
 direction: the bar follows it without writing back into the settings, and the committed
 settings are copied once (`POSAppModel.settingsCommitted`).
+
+Settings (⌘,) has one choice, Language: System, English or Español
+(`LanguagePreference`). It writes the app's own `AppleLanguages`, which macOS reads at
+launch, so the change needs a relaunch; Settings offers a Relaunch button, disabled while a
+flash runs.
 
 Launch flags, read from the argument domain only and never saved: `-tool g80|pos`,
 `-tab 0…5`, `-console YES`, `-POSOpenSheet name`, `-POSOpenWindow advanced|netmonitor`,
@@ -146,14 +157,20 @@ references are to `Sources/`.
 | `PrinterDispatch.monitorFactory(_:)` (`:506`) | a `.netMonitor` operation | a new admitted transport per reconnect |
 | `PrinterDispatch.connectTest(host:timeout:)` (`:514`) | a typed host | writes nothing: opens and closes TCP |
 
-Callers: G80 `Model.session(_:at:)` (`PrinterUtilitiesModel/G80Model.swift:338`) for every
-action, the interface test's probes and both timers (`timerLoop`, `:829`; `Session` opens
-per transaction, so each tick is checked); `Model.flash` (`:547`); `POSAppModel.run(_:)`
-(`PrinterUtilitiesModel/POSModel.swift:191`) for every POS command, Set New IP, New ID and
-Test Print; AutoSend with one operation for its whole run (`:337`); `POSAppModel.autoIPSave`
-(`:530`); `NetMonitorModel.start` (`PrinterUtilitiesModel/NetMonitorModel.swift:47`);
-`AppModel.connectConsole()` and `runConsole(_:)` (`PrinterUtilitiesModel/AppModel.swift:491`,
-`:516`).
+Callers: G80 `Model.session(_:at:)` (`PrinterUtilitiesModel/G80Model.swift:383`) for every
+action, the interface test's probes and both timers (`timerLoop`, `:882`; `Session` opens
+per transaction, so each tick is checked); `Model.flash` (`:599`); `POSAppModel.attempt(_:)`
+(`PrinterUtilitiesModel/POSModel.swift:204`), called by `run(_:)` for every POS command, Set
+New IP, New ID and Test Print; AutoSend with one operation for its whole run (`:346`);
+`POSAppModel.autoIPSave` (`:539`); `NetMonitorModel.start`
+(`PrinterUtilitiesModel/NetMonitorModel.swift:47`); `AppModel.connectConsole()` and
+`runConsole(_:)` (`PrinterUtilitiesModel/AppModel.swift:516`, `:541`).
+
+Home adds no writer. Its G80 jobs are `G80Command.labeled` (packets from an existing
+builder, plus the confirmation's value) and `G80Command.readFields`, run by
+`Model.outcome(of:)`, which reaches `Model.session(_:at:)` like every other G80 action. Its
+POS jobs are `POSPayload`s run by `POSAppModel.attempt(_:)`. Check connection calls
+`connectTest`; Find calls `AutoIP.search`, as Auto Set IP's Search does.
 
 Nothing else can write with live state:
 

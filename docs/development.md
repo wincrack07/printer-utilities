@@ -61,6 +61,10 @@ Both tools keep their own stores.
 - G80 Utility: the `IP` key in the app's defaults,
   `~/Library/Preferences/io.clau.printer.utilities.plist`. The printer IP shown at launch
   comes from Printer.ini; edits are saved to both.
+- Home: `HomePrinterFamilies` in the same defaults, the printer family chosen per printer
+  (`usb:VID:PID:serial`, `tcp:host` or `serial:path` → `g80` or `pos`).
+- Language: `AppLanguage` (`en`, `es`, or absent for System) and the app's own
+  `AppleLanguages` in the same defaults, written by Settings (⌘,).
 
 The app runs outside App Sandbox, with the hardened runtime and an ad-hoc signature, to
 access USB and serial interfaces. There is no Windows runtime, driver installer or bundled
@@ -74,6 +78,17 @@ are listed in [architecture.md](architecture.md#one-window). The screenshots in
 `docs/screenshots/app/` were taken this way, with a scratch Printer.ini passed through
 `-settingsFile` and no printer attached. Use loopback or documentation addresses in
 screenshots, and check that the Local IP picker does not show your own network address.
+
+The Home screenshots (`home.png`) use a scratch Printer.ini set to Network on `127.0.0.1`,
+light appearance and the G80 family given in the argument domain, so nothing is stored:
+
+```sh
+open -n "build/Printer Utilities.app" --args -settingsFile /tmp/Printer.ini \
+  -NSRequiresAquaSystemAppearance YES -AppleLanguages "(en)" \
+  -HomePrinterFamilies '{"tcp:127.0.0.1" = g80;}'
+```
+
+Do not click Find for a screenshot: it broadcasts on the local network.
 
 ## Further reading
 

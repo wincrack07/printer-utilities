@@ -19,7 +19,7 @@ reunidos en una sola app para macOS que reconoce la impresora USB apenas la cone
 
 </div>
 
-![Parámetros de G80 Utility](docs/screenshots/app/es/g80-2-parameters.png)
+![Inicio, con las tareas de la impresora en tarjetas](docs/screenshots/app/es/home.png)
 
 **Todavía no se ha probado con una impresora real.** Cada comando que envía la app se
 comparó con los programas originales de Windows, leyéndolos y con pruebas automáticas, pero
@@ -45,11 +45,18 @@ serie o por la red, sin Windows, sin drivers y sin programas del fabricante.
 
 ## Lo principal
 
-- **Una app, dos herramientas.** En la barra lateral eliges G80 Utility o POS Printer
-  Test. Las dos comparten la misma barra de conexión y la misma consola de tráfico.
+- **Inicio para las tareas de todos los días.** La app abre en Inicio: la impresora y una
+  tarjeta por tarea. Ve y cambia la dirección IP, busca impresoras en la red, activa o
+  desactiva el zumbador, elige un juego de caracteres por idioma e imprime una muestra,
+  ajusta el ancho del papel y la densidad, e imprime una página de prueba, corta o abre el
+  cajón. Inicio usa los mismos comandos que las dos herramientas.
+- **Las herramientas originales en Avanzado.** G80 Utility y POS Printer Test, sin
+  cambios, están en Avanzado en la barra lateral. Las tres vistas comparten la misma barra
+  de conexión y la misma consola de tráfico.
 - **Detección USB automática.** Al conectar una impresora USB, la app la selecciona, cambia
-  a USB y abre la herramienta que corresponde: G80 Utility para una Gainscha G80 y POS
-  Printer Test para cualquier otra. Si la desconectas, se detiene todo lo que la estaba
+  a USB y usa los comandos que corresponden: los de G80 Utility para una Gainscha G80 y
+  los de POS Printer Test para cualquier otra. Si no puede saberlo, Inicio pregunta una
+  vez. Si la desconectas, se detiene todo lo que la estaba
   usando, y si vuelves a conectar la misma impresora, se selecciona de nuevo. La detección
   solo lee los descriptores USB: nunca abre la impresora ni le envía nada.
 - **Cuatro formas de conectarse.** USB, puerto serie (puerto, velocidad y control de flujo),
@@ -75,7 +82,8 @@ serie o por la red, sin Windows, sin drivers y sin programas del fabricante.
   arranque de la impresora (USB HID). Los archivos HEX se revisan antes: si tienen sumas de
   verificación incorrectas, registros cortos o datos superpuestos, desordenados o con
   huecos, se rechazan indicando la línea.
-- **Inglés y español.** La interfaz sigue el idioma del sistema.
+- **Inglés y español.** La interfaz sigue el idioma del sistema o el que elijas en
+  Configuración (⌘,).
 - **Registro de tráfico.** Una consola hexadecimal muestra cada byte enviado y recibido,
   con su hora.
 - **No envía nada por su cuenta.** La app arranca desconectada y no envía nada hasta que
@@ -83,10 +91,18 @@ serie o por la red, sin Windows, sin drivers y sin programas del fabricante.
 
 ## Un recorrido
 
-### Dos herramientas, una barra de conexión
+### Inicio
 
-Elige la herramienta en la barra lateral y la conexión arriba: USB, Serie o Red. POS
-Printer Test tiene sus herramientas de red (Conectar, Ping, Monitor de red, IP automática)
+Inicio muestra la impresora seleccionada y una tarjeta por tarea: Red, Pitido, Caracteres,
+Papel y corte, y Prueba. Cada tarjeta muestra solo los controles para los que la impresora
+tiene un comando. En una G80, **Leer configuración** muestra los valores actuales y cada
+cambio se vuelve a leer. Todo cambio de un ajuste guardado pide confirmación y nombra la
+impresora y el valor. Lo que envía cada tarjeta está en [docs/home.md](docs/home.md).
+
+### Avanzado: dos herramientas, una barra de conexión
+
+Elige una herramienta en Avanzado, en la barra lateral, y la conexión arriba: USB, Serie
+o Red. POS Printer Test tiene sus herramientas de red (Conectar, Ping, Monitor de red, IP automática)
 junto al tipo de impresora.
 
 ![Ventana principal de POS Printer Test](docs/screenshots/app/es/pos-main.png)
@@ -205,13 +221,13 @@ Windows.
 
 | Ruta | Contenido |
 | --- | --- |
-| `Apps/PrinterUtilities` | La app: ventana, barra lateral, barra de conexión, consola, opciones de arranque; vistas de G80 Utility en `G80/` y de POS Printer Test en `POS/` |
+| `Apps/PrinterUtilities` | La app: ventana, barra lateral, barra de conexión, consola, configuración, opciones de arranque; vistas de Inicio en `Home/`, de G80 Utility en `G80/` y de POS Printer Test en `POS/` |
 | `Sources/PrinterKit` | Transportes (USB clase impresora, HID, serie, TCP, UDP, CUPS), codecs, ESC/POS, imágenes, registro de tráfico |
 | `Sources/PrinterKitUI` | Vistas SwiftUI compartidas: conexión, consola hexadecimal, botones con confirmación |
 | `Sources/G80Core` | Protocolo G80, parámetros, actualizador de firmware |
 | `Sources/POSTestCore` | Comandos POS, cola de envío, Printer.ini, herramientas de red |
 | `Sources/UtilitiesCore` | La compuerta de conexión que comparten ambas herramientas, detección USB, sugerencia de herramienta |
-| `Sources/PrinterUtilitiesModel` | Los modelos de la app, separados de las vistas para que las pruebas los usen |
+| `Sources/PrinterUtilitiesModel` | Los modelos de la app, separados de las vistas para que las pruebas los usen; los de Inicio en `Home/` |
 | `Tests/` | Un target de pruebas por biblioteca |
 | `docs/` | Arquitectura, especificaciones, listas de verificación, capturas; fuentes del ícono y del logo en `brand/` |
 | `Scripts/make-samples.swift` | Dibuja los logos de ejemplo y escribe los tickets de ejemplo |

@@ -19,7 +19,7 @@ rebuilt as one macOS app that finds a USB printer as soon as you plug it in.
 
 </div>
 
-![G80 Utility's parameter settings](docs/screenshots/app/en/g80-2-parameters.png)
+![Home, with a printer's jobs in cards](docs/screenshots/app/en/home.png)
 
 **Not tested on a real printer yet.** Every command the app sends was checked against the
 original Windows programs, by reading them and by automated tests, but no printer has been
@@ -43,11 +43,15 @@ or vendor program involved.
 
 ## Highlights
 
-- **One app, two tools.** A sidebar switches between G80 Utility and POS Printer Test.
-  Both share one connection bar and one traffic console.
+- **Home for everyday jobs.** The app opens on Home: the printer, then one card per job.
+  See and set the IP address, find printers on the network, turn the beeper on or off,
+  pick a character set by language and print a sample, set paper width and density, and
+  print a test page, cut or open the drawer. Home uses the same commands as the two tools.
+- **The original tools under Advanced.** G80 Utility and POS Printer Test, unchanged, sit
+  under Advanced in the sidebar. All three share one connection bar and one traffic console.
 - **USB auto-detection.** When you plug in a USB printer, the app selects it, switches to
-  USB and opens the tool that fits: G80 Utility for a Gainscha G80, POS Printer Test for
-  anything else. Unplugging stops whatever was using that printer, and plugging the same
+  USB and picks the commands that fit: G80 Utility's for a Gainscha G80, POS Printer
+  Test's for anything else. Home asks once when it cannot tell. Unplugging stops whatever was using that printer, and plugging the same
   printer back in selects it again. Detection only reads USB descriptors; it never opens
   the printer or sends a byte.
 - **Four ways to connect.** USB, serial (port, baud rate and flow control), the network
@@ -71,16 +75,25 @@ or vendor program involved.
 - **Firmware update over HID.** G80 firmware goes to the printer's bootloader (USB HID).
   HEX files are checked before flashing: bad checksums, short records, overlapping,
   out-of-order or sparse data are refused with the line number.
-- **English and Spanish.** The interface follows the system language.
+- **English and Spanish.** The interface follows the system language, or the one chosen
+  in Settings (⌘,).
 - **Traffic log.** A hex console shows every byte sent and received, with timestamps.
 - **Never sends on its own.** The app starts disconnected and sends nothing until you click.
 
 ## A look around
 
-### Two tools, one connection bar
+### Home
 
-Pick a tool in the sidebar and a connection at the top: USB, Serial or Network. POS
-Printer Test keeps its network tools (Connect, Ping, Net Monitor, Auto Set IP) next to
+Home shows the selected printer and a card per job: Network, Beep, Characters, Paper and
+cutting, and Test. A card only shows the controls the printer has a command for. For a G80,
+**Read settings** fills in the current values, and each change is read back. Every change
+to a stored setting asks first, naming the printer and the value. What each card sends is
+listed in [docs/home.md](docs/home.md).
+
+### Advanced: two tools, one connection bar
+
+Pick a tool under Advanced in the sidebar and a connection at the top: USB, Serial or
+Network. POS Printer Test keeps its network tools (Connect, Ping, Net Monitor, Auto Set IP) next to
 the printer type.
 
 ![POS Printer Test's main window](docs/screenshots/app/en/pos-main.png)
@@ -194,13 +207,13 @@ the ones the Windows tool ships with.
 
 | Path | Contents |
 | --- | --- |
-| `Apps/PrinterUtilities` | The app: window, sidebar, connection bar, console, launch flags; G80 Utility views in `G80/`, POS Printer Test views in `POS/` |
+| `Apps/PrinterUtilities` | The app: window, sidebar, connection bar, console, settings, launch flags; Home views in `Home/`, G80 Utility views in `G80/`, POS Printer Test views in `POS/` |
 | `Sources/PrinterKit` | Transports (USB printer class, HID, serial, TCP, UDP, CUPS), codecs, ESC/POS, imaging, traffic log |
 | `Sources/PrinterKitUI` | Shared SwiftUI views: connection, hex console, confirmed buttons |
 | `Sources/G80Core` | G80 protocol, parameters, firmware updater |
 | `Sources/POSTestCore` | POS commands, send queue, Printer.ini, network tools |
 | `Sources/UtilitiesCore` | The connection gate shared by both tools, USB auto-detection, tool suggestion |
-| `Sources/PrinterUtilitiesModel` | The app's models, kept out of the views so tests can drive them |
+| `Sources/PrinterUtilitiesModel` | The app's models, kept out of the views so tests can drive them; Home's in `Home/` |
 | `Tests/` | One test target per library |
 | `docs/` | Architecture, specifications, checklists, screenshots; icon and logo sources in `brand/` |
 | `Scripts/make-samples.swift` | Draws the sample logos and writes the sample receipts |
