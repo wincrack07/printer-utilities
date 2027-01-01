@@ -29,8 +29,11 @@ import SwiftUI
             state = "Monitoring is already running"
             return
         }
-        // A valid address is polled in its canonical form.
-        let host = IPv4Octets(host)?.description ?? host
+        // A valid address, in its canonical form; never a host name.
+        guard let host = IPv4Octets(host)?.description else {
+            state = "Monitoring stopped"
+            return
+        }
         // The host and port are fixed now; every reconnect is checked by the dispatch.
         let operation: PrinterOperation
         do {

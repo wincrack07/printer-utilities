@@ -96,8 +96,9 @@ public struct AppEnvironment {
     homeDatagrams = environment.datagrams
     self.tab = tab
     connection = PrinterConnection(log: log)
+    // Quarantines not acknowledged before the last quit are restored here, before any work.
     dispatch = PrinterDispatch(gate: gate, log: log, posFactory: environment.posTransports,
-                               deviceFactory: environment.deviceTransports)
+                               deviceFactory: environment.deviceTransports, store: environment.defaults)
     dispatch.datagrams = environment.datagrams
     let interfaces = environment.interfaces
     dispatch.interfaces = { interfaces() }
@@ -116,10 +117,15 @@ public struct AppEnvironment {
     pos.isTargetLocked = { [weak self] in self?.targetLocked ?? false }
     dispatch.resolve = { [weak self] slot in self?.resolve(slot) }
     dispatch.name = { [weak self] key in self?.name(for: key) ?? "" }
+    quarantined = dispatch.quarantined
+    restartNeeded = dispatch.restartNeeded
     dispatch.restartChanged = { [weak self] in
       guard let self else { return }
+      let before = restartNeeded
+      let new = dispatch.restartNeeded.contains { !before.contains($0) }
       quarantined = dispatch.quarantined
       restartNeeded = dispatch.restartNeeded
+      if new { stopBackgroundSenders() }
     }
     dispatch.posConnectTimeout = { [weak self] in .seconds(self?.pos.settings.connectTimeout ?? 1) }
     dispatch.serialPresent = { [weak self] path in self?.connection.serialDevices.contains { $0.path == path } ?? false }
@@ -291,6 +297,15 @@ public struct AppEnvironment {
     g80.cancel()
     pos.netMonitor.stop()
     pos.ping.stop()
+  }
+
+  /// A printer was quarantined. The app cannot tell whether a USB printer and a network address
+  /// are one machine, so the senders that run by themselves stop now: G80's monitor and timed
+  /// send, and Net Monitor. AutoSend, accepted before the interruption, is refused at its next
+  /// tick and says so. None starts again while a quarantine is active. Ping writes to no printer.
+  private func stopBackgroundSenders() {
+    g80.stopTimers()
+    pos.netMonitor.stop()
   }
 
   /// Wait until every window open and close step requested so far has run.

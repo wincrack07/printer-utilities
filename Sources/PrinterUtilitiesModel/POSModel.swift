@@ -284,6 +284,8 @@ public enum POSSheet: Identifiable, Hashable {
                 return L("The last transfer to this printer stopped partway. Switch it off and on first.")
             case .startAgain:
                 return L("The printer was restarted after this was started. Start it again.")
+            case .anotherRestartNeeded(let name):
+                return String(format: L("%@ needs a restart first. Nothing was sent."), name)
             }
         }
         if error is POSLinkError { return L("The printer selection changed before this command was sent. Nothing was sent.") }

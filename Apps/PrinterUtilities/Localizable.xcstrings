@@ -81,6 +81,22 @@
         }
       }
     },
+    "%@ needs a restart first. Nothing was sent." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ needs a restart first. Nothing was sent."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ debe reiniciarse primero. No se envió nada."
+          }
+        }
+      }
+    },
     "%@ was unplugged" : {
       "localizations" : {
         "en" : {
@@ -9396,6 +9412,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apaga y enciende %@"
+          }
+        }
+      }
+    },
+    "Switch %lld printers off and on" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch %lld printers off and on"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apaga y enciende %lld impresoras"
           }
         }
       }

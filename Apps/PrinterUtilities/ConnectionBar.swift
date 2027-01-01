@@ -9,6 +9,7 @@ import PrinterUtilitiesModel
 struct SharedConnectionBar: View {
   @ObservedObject var app: AppModel
   @Binding var console: Bool
+  @State private var restarts = false
 
   private var kind: Binding<TransportKind> {
     Binding(get: { app.detect.kind }, set: { app.setKind($0) })
@@ -40,12 +41,29 @@ struct SharedConnectionBar: View {
         }
       }.disabled(app.barLocked)
       Spacer(minLength: 8)
-      // A frame stopped partway: nothing goes to that printer until it was switched off and on.
-      // Each is named and acknowledged on its own.
-      ForEach(app.quarantined) { entry in
+      // A frame stopped partway: nothing is sent until the printer was switched off and on.
+      // Each is named and acknowledged on its own; several fold into one compact list.
+      if app.quarantined.count == 1, let entry = app.quarantined.first {
         Label(String(format: L("Switch %@ off and on"), entry.name), systemImage: "exclamationmark.triangle")
           .foregroundStyle(.orange).lineLimit(1)
         Button(L("Restarted")) { app.acknowledgeRestart(entry.id) }
+      } else if !app.quarantined.isEmpty {
+        Button { restarts.toggle() } label: {
+          Label(String(format: L("Switch %lld printers off and on"), Int64(app.quarantined.count)),
+                systemImage: "exclamationmark.triangle")
+        }
+        .foregroundStyle(.orange)
+        .popover(isPresented: $restarts) {
+          Grid(alignment: .leading) {
+            ForEach(app.quarantined) { entry in
+              GridRow {
+                Text(verbatim: entry.name).lineLimit(1)
+                Button(L("Restarted")) { app.acknowledgeRestart(entry.id) }
+              }
+            }
+          }
+          .padding()
+        }
       }
       if let activity = app.gate.longActivity {
         Label(activity.name, systemImage: "lock").foregroundStyle(.orange).lineLimit(1)

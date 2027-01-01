@@ -600,7 +600,7 @@ extension Parameters {
       return L("The printer selection changed before this command was sent. Nothing was sent.")
     case OperationRefused.noPrinter: return L(G80Error.target.rawValue)
     case OperationRefused.interfaceGone, OperationRefused.queueUnavailable, OperationRefused.restartNeeded,
-      OperationRefused.startAgain:
+      OperationRefused.startAgain, OperationRefused.anotherRestartNeeded(_):
       return POSAppModel.message(for: error)
     case let error as TransportError: return GateText.transport(error)
     case let error as G80Error: return L(error.rawValue)
@@ -625,9 +625,10 @@ extension Parameters {
   // MARK: Firmware
 
   /// G161 Fix a firmware update for one bootloader attach: refused when the bootloader has
-  /// no registry identity, since an identical replacement could not be told apart.
+  /// no registry identity, since an identical replacement could not be told apart, or no USB
+  /// location, since an interrupted transfer could not be tied to its port.
   public func prepareFlash(_ firmware: Firmware, to device: HIDPrinter, detail: String? = nil) -> PrinterOperation? {
-    guard device.registryEntryID != nil else {
+    guard device.registryEntryID != nil, device.locationID != nil else {
       alert = L("This bootloader cannot be identified. Reconnect it and try again.")
       return nil
     }

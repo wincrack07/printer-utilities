@@ -9,6 +9,7 @@ import PrinterKit
 final class LaunchSheetTests: XCTestCase {
     private func app(launchSheet: POSSheet?, pings: Wire) -> AppModel {
         var environment = AppEnvironment()
+        environment.defaults = temporaryDefaults()
         environment.posTransports = pings.posFactory
         environment.deviceTransports = pings.deviceFactory
         environment.usbSnapshots = { AsyncStream { $0.finish() } }

@@ -14,6 +14,7 @@ final class ShutdownTests: XCTestCase {
         let (stream, continuation) = AsyncStream<[USBPrinter]>.makeStream()
         continuation.onTermination = { _ in wire.record("discovery stopped") }
         var environment = AppEnvironment()
+        environment.defaults = temporaryDefaults()
         environment.posTransports = wire.posFactory
         environment.deviceTransports = wire.deviceFactory
         environment.usbSnapshots = { stream }
@@ -94,6 +95,7 @@ final class ShutdownTests: XCTestCase {
         let wire = Wire()
         let feeds = Feeds()
         var environment = AppEnvironment()
+        environment.defaults = temporaryDefaults()
         environment.posTransports = wire.posFactory
         environment.deviceTransports = wire.deviceFactory
         environment.usbSnapshots = { feeds.stream() }

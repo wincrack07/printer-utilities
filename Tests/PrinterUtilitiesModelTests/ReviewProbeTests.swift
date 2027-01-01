@@ -158,6 +158,7 @@ final class ReviewProbeTests: XCTestCase {
     func testLifecycle() async throws {
         let wire = Wire(), feeds = Feeds()
         var environment = AppEnvironment()
+        environment.defaults = temporaryDefaults()
         environment.posTransports = wire.posFactory
         environment.deviceTransports = wire.deviceFactory
         environment.usbSnapshots = { feeds.stream() }

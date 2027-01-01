@@ -198,7 +198,13 @@ final class QuarantineTests: XCTestCase {
         XCTAssertEqual(w.writes, [])
         a.selectUSB(printerB.id)
         let other = await a.pos.send(Data([2]))
-        XCTAssertTrue(other, "another printer is not affected")
+        XCTAssertFalse(other, "no printer while one is quarantined: a USB printer and an address may be one machine")
+        XCTAssertEqual(a.pos.status, "POS-80 A · USB 01100000 needs a restart first. Nothing was sent.")
+        XCTAssertEqual(w.writes, [])
+        a.acknowledgeRestart("01100000")
+        let after = await a.pos.send(Data([2]))
+        XCTAssertTrue(after, "another printer once the restart was acknowledged")
+        XCTAssertEqual(w.writes, ["usb 01200000/0#12 02"])
         await a.shutdown()
     }
 
