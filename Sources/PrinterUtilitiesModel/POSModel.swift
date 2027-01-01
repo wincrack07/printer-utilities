@@ -182,24 +182,33 @@ public enum POSSheet: Identifiable, Hashable {
     /// whether every byte was written.
     @discardableResult
     public func run(_ operation: PrinterOperation) async -> Bool {
-        guard case .pos(let payload) = operation.command else { return false }
-        pendingWork += 1
-        defer { pendingWork -= 1 }
+        guard case .pos = operation.command else { return false }
         do {
-            let dispatch = self.dispatch
-            if let other = gate.waitingFor(.pos) { status = GateText.waiting(other) }
-            let bytes = try await gate.run(.pos) { try await dispatch.sendPOS(operation) }
-            switch payload.effect {
-            case .none: break
-            case .printerIP(let ip): settings.printerIP = ip.description
-            case .dipSwitch(let model, let value): settings.setDIPSwitch(value, for: model)
-            }
-            status = payload.success ?? String(format: L("Sent %lld bytes"), Int64(bytes))
+            _ = try await attempt(operation)
             return true
         } catch {
             report(error)
             return false
         }
+    }
+
+    /// Run an accepted operation like ``run(_:)``, but throw instead of showing the error,
+    /// so Home can word it. Returns the number of bytes written.
+    @discardableResult
+    public func attempt(_ operation: PrinterOperation) async throws -> Int {
+        guard case .pos(let payload) = operation.command else { throw OperationRefused.noPrinter }
+        pendingWork += 1
+        defer { pendingWork -= 1 }
+        let dispatch = self.dispatch
+        if let other = gate.waitingFor(.pos) { status = GateText.waiting(other) }
+        let bytes = try await gate.run(.pos) { try await dispatch.sendPOS(operation) }
+        switch payload.effect {
+        case .none: break
+        case .printerIP(let ip): settings.printerIP = ip.description
+        case .dipSwitch(let model, let value): settings.setDIPSwitch(value, for: model)
+        }
+        status = payload.success ?? String(format: L("Sent %lld bytes"), Int64(bytes))
+        return bytes
     }
 
     /// Accept now, then run in the background: for buttons.

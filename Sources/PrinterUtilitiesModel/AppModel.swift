@@ -18,6 +18,10 @@ public struct AppEnvironment {
   public var usbDiscover: @Sendable () async throws -> [USBPrinter] = { try await USBPrinterTransport.discover() }
   /// One ICMP echo, for Ping.
   public var pinger: LANTools.Pinger = LANTools.icmpPinger
+  /// UDP for Home's Find (Auto Set IP's search), bound to a local interface.
+  public var datagrams: @Sendable (IPv4Interface?) -> DatagramExchange = { AutoIP.udpExchange(interface: $0) }
+  /// Where Home remembers each printer's command set.
+  public var defaults: UserDefaults = .standard
 
   /// The system's transports and discovery.
   public init() {}
@@ -52,6 +56,12 @@ public struct AppEnvironment {
   private let usbDiscover: @Sendable () async throws -> [USBPrinter]
   /// G80 Utility's selected tab.
   @Published public private(set) var tab: Int
+  /// Whether the window shows Home rather than one of the two tools (Advanced).
+  @Published public private(set) var showsHome: Bool
+  /// Home's model.
+  public private(set) lazy var home = HomeModel(app: self, defaults: homeDefaults, datagrams: homeDatagrams)
+  private let homeDefaults: UserDefaults
+  private let homeDatagrams: @Sendable (IPv4Interface?) -> DatagramExchange
   private var consoleGeneration = 0
   /// The bar's printer the last time it was checked.
   private var lastKey: DestinationKey?
@@ -65,13 +75,16 @@ public struct AppEnvironment {
 
   /// - Parameters:
   ///   - settingsURL: the Printer.ini to read and write.
-  ///   - tool: a tool chosen at launch; it counts as a manual choice.
+  ///   - tool: a tool chosen at launch; it counts as a manual choice and opens it instead
+  ///     of Home.
   ///   - launchSheet: a POS sheet opened at launch (screenshots).
   ///   - environment: transports and discovery.
   public init(settingsURL: URL = POSSettings.defaultURL, tool: Tool? = nil, launchSheet: POSSheet? = nil,
               tab: Int = 0, environment: AppEnvironment = AppEnvironment()) {
     usbSnapshots = environment.usbSnapshots
     usbDiscover = environment.usbDiscover
+    homeDefaults = environment.defaults
+    homeDatagrams = environment.datagrams
     self.tab = tab
     connection = PrinterConnection(log: log)
     dispatch = PrinterDispatch(gate: gate, log: log, posFactory: environment.posTransports,
@@ -81,6 +94,7 @@ public struct AppEnvironment {
     g80 = Model(connection: connection, dispatch: dispatch)
     let settings = pos.settings
     let tool = tool ?? (launchSheet != nil ? .pos : nil)
+    showsHome = tool == nil
     detect = USBAutoDetect(tool: tool ?? .g80, kind: settings.port.transportKind)
     if let tool { detect.chooseTool(tool) }
     copy(settings, launching: true)
@@ -98,7 +112,7 @@ public struct AppEnvironment {
 
     // Forward nested changes so views observing the app redraw.
     for publisher in [detect.objectWillChange, g80.objectWillChange, pos.objectWillChange, gate.objectWillChange,
-                      connection.objectWillChange] {
+                      connection.objectWillChange, home.objectWillChange] {
       publisher.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
     }
     detect.$kind.removeDuplicates().sink { [weak self] kind in
@@ -158,6 +172,7 @@ public struct AppEnvironment {
   /// printer, and close the port POS keeps open for the previous one.
   private func destinationChanged() {
     g80.destinationMayHaveChanged()
+    home.destinationMayHaveChanged()
     let key = dispatch.currentKey
     guard key != lastKey else { return }
     let first = lastKey == nil
@@ -407,6 +422,16 @@ public struct AppEnvironment {
     guard !g80.flashing || tool == .g80 else { return false }
     if tool == .g80 { g80.expireAdmin() }
     detect.chooseTool(tool)
+    showsHome = false
+    return true
+  }
+
+  /// Show Home. Refused while firmware is flashing, which pins G80 Utility. The tool a
+  /// printer suggests is kept for Advanced; Home does not count as a tool choice.
+  @discardableResult
+  public func showHome() -> Bool {
+    guard !g80.flashing else { return false }
+    showsHome = true
     return true
   }
 
@@ -421,7 +446,7 @@ public struct AppEnvironment {
   /// Show G80 Utility on one of its tabs (G80 Utility menu).
   @discardableResult
   public func showG80Tab(_ index: Int) -> Bool {
-    guard !g80.flashing || (index == tab && detect.tool == .g80) else { return false }
+    guard !g80.flashing || (index == tab && detect.tool == .g80 && !showsHome) else { return false }
     guard choose(.g80) else { return false }
     return selectTab(index)
   }

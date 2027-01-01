@@ -32,6 +32,11 @@ struct PrinterUtilitiesApp: App {
     }
     .defaultSize(width: 1300, height: 800)
     .commands {
+      CommandGroup(before: .sidebar) {
+        Button(L("Home")) { app.showHome() }
+          .keyboardShortcut("0", modifiers: .command)
+        Divider()
+      }
       POSCommands(app: app)
       CommandMenu(L("G80 Utility")) {
         ForEach(G80Tabs.titles.indices, id: \.self) { i in
@@ -50,5 +55,9 @@ struct PrinterUtilitiesApp: App {
       NetMonitorView().environmentObject(app.pos)
     }
     .windowResizability(.contentSize)
+
+    Settings {
+      SettingsView(app: app)
+    }
   }
 }

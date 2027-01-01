@@ -54,6 +54,11 @@ public enum G80Command: Sendable {
   case restart
   /// Probe the checked interfaces, then feed and cut.
   case interfaceTest(Set<Interface>)
+  /// Packets from an existing builder, with the summary its confirmation shows (Home).
+  case labeled([Data], detail: String)
+  /// Read the fields `request` includes without touching the Parameter Setting form. The
+  /// values go to ``Model/fieldsRead`` (Home).
+  case readFields(Parameters)
   case monitor
   /// The editor's bytes when accepted, and the interval.
   case timedSend(Data, every: Duration)
@@ -62,7 +67,7 @@ public enum G80Command: Sendable {
   public var readsBack: Bool {
     switch self {
     case .readCounters, .clearCounters, .readStatus, .liveStatus, .refreshStatistics, .readWireless, .identify,
-      .readSelected, .interfaceTest, .monitor:
+      .readSelected, .readFields, .interfaceTest, .monitor:
       return true
     default: return false
     }
@@ -78,6 +83,7 @@ public enum G80Command: Sendable {
   public var detail: String? {
     switch self {
     case .cuts(let count): return count
+    case .labeled(_, let detail): return detail
     case .writeWireless(let field, let value, _): return field == .password ? Self.redacted : value
     case .writeSerial(let serial, _): return serial
     case .write(let field, _, let values):
@@ -179,6 +185,8 @@ extension Parameters {
   @Published public var live = ""
   @Published public var status: Status?
   @Published public var counters: [Counter: Int] = [:]
+  /// The last ``G80Command/readFields(_:)`` result from the printer the bar selects.
+  @Published public private(set) var fieldsRead: FieldsRead?
   @Published public var alert: String?
   @Published public var notice: String?
   @Published public var busy = false
@@ -196,7 +204,7 @@ extension Parameters {
   private var timerOperation: PrinterOperation?
   /// The timed send's bytes, fixed when it was accepted.
   private var timedBytes = Data()
-  private var action: Task<Void, Never>?
+  private var action: Task<Error?, Never>?
   private var opened: [Session] = []
   private var timer: Task<Void, Never>?
   private var sendEvery: Duration = .milliseconds(500)
@@ -242,6 +250,7 @@ extension Parameters {
       }
       do { try await work() } catch { self.problem(error) }
       await self.review()
+      return nil
     }
   }
 
@@ -287,30 +296,66 @@ extension Parameters {
     guard case .g80(let command) = operation.command else { return }
     if case .monitor = command { return start(operation, send: false) }
     if case .timedSend = command { return start(operation, send: true) }
-    guard !blocked else { return }
+    launch(operation, command) { error in
+      if let error { self.report(error, of: command) } else { then?() }
+    }
+  }
+
+  /// Run an accepted operation and wait for it. The error is returned instead of shown, so
+  /// Home can word it; nil means every byte was sent and every reply accepted.
+  public func outcome(of operation: PrinterOperation) async -> Error? {
+    guard case .g80(let command) = operation.command else { return OperationRefused.noPrinter }
+    switch command {
+    case .monitor, .timedSend: return OperationRefused.noPrinter
+    default: break
+    }
+    guard let task = launch(operation, command, finished: { _ in }) else { return Busy() }
+    return await task.value
+  }
+
+  /// The tool already runs an action or a timer.
+  public struct Busy: Error {}
+
+  /// Start an action's task. `finished` runs inside it with its error, before the Ethernet
+  /// probe review. Nil when another action or a timer runs.
+  @discardableResult
+  private func launch(_ operation: PrinterOperation, _ command: G80Command,
+                      finished: @escaping @MainActor (Error?) -> Void) -> Task<Error?, Never>? {
+    guard !blocked else { return nil }
     busy = true
     notice = nil
     opened = []
-    action = Task {
+    let task = Task { () -> Error? in
       defer {
         busy = false
         action = nil
       }
+      var failure: Error?
       do {
         if let other = gate.waitingFor(.g80) { notice = GateText.waiting(other) }
         try await gate.run(.g80) {
           notice = nil
           try await execute(command, operation)
         }
-        then?()
-      } catch OperationRefused.destinationChanged where command.usesReadValues {
-        // Write selected sends values read from the printer it was accepted for.
-        invalidateRead()
-        self.problem(DestinationChanged())
       } catch {
-        self.problem(error)
+        failure = error
       }
+      finished(failure)
       await self.review()
+      return failure
+    }
+    action = task
+    return task
+  }
+
+  /// Show a failed action: Write selected refused for another printer reads again.
+  private func report(_ error: Error, of command: G80Command) {
+    if case OperationRefused.destinationChanged = error, command.usesReadValues {
+      // Write selected sends values read from the printer it was accepted for.
+      invalidateRead()
+      problem(DestinationChanged())
+    } else {
+      problem(error)
     }
   }
 
@@ -363,6 +408,13 @@ extension Parameters {
     switch command {
     case .send(let packets, let skip):
       try await printer.send(packets, skipUSBProbe: skip)
+    case .labeled(let packets, _):
+      try await printer.send(packets)
+    case .readFields(let request):
+      let result = try await printer.readSelected(request)
+      guard current(operation), let key = operation.key else { throw DestinationChanged() }
+      let fields = Parameter.allCases.filter { result.form.includes($0) && !result.rejected.contains($0) }
+      fieldsRead = FieldsRead(key: key, values: result.form, fields: Set(fields), rejected: Set(result.rejected))
     case .downloadLogos(let images):
       let bytes = try await Task.detached { try G80.logos(images) }.value
       try await printer.send([bytes])
@@ -603,6 +655,7 @@ extension Parameters {
     if !wireless.isEmpty { wireless = [:] }
     if status != nil { status = nil }
     if !counters.isEmpty { counters = [:] }
+    if fieldsRead != nil { fieldsRead = nil }
     if !timing && !live.isEmpty { live = "" }
   }
 
@@ -938,6 +991,18 @@ extension Parameters {
     timer?.cancel()
     cancel()
   }
+}
+
+/// Fields read by ``G80Command/readFields(_:)``, with the printer they came from.
+public struct FieldsRead: Equatable, Sendable {
+  /// The printer the values were read from.
+  public let key: DestinationKey
+  /// The request with every accepted reply applied.
+  public let values: Parameters
+  /// Fields the printer answered with a known value.
+  public let fields: Set<Parameter>
+  /// Fields whose reply was not understood.
+  public let rejected: Set<Parameter>
 }
 
 /// Where a G80 form value came from.

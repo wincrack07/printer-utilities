@@ -131,6 +131,23 @@
         }
       }
     },
+    "%@: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: %@"
+          }
+        }
+      }
+    },
     "%@?" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -416,6 +433,23 @@
         }
       }
     },
+    "A printer answers at %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A printer answers at %@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una impresora responde en %@."
+          }
+        }
+      }
+    },
     "Acceleration" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -534,6 +568,40 @@
         }
       }
     },
+    "Afterwards the printer answers at %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afterwards the printer answers at %@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Después, la impresora responde en %@."
+          }
+        }
+      }
+    },
+    "Afterwards the printer may get another address. Use Find to see it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afterwards the printer may get another address. Use Find to see it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Después, la impresora puede recibir otra dirección. Usa Buscar para verla."
+          }
+        }
+      }
+    },
     "Alarm Timeout (s)" : {
       "localizations" : {
         "es" : {
@@ -578,6 +646,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Alert"
+          }
+        }
+      }
+    },
+    "Another task is using the printer. Try again when it finishes." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another task is using the printer. Try again when it finishes."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otra tarea está usando la impresora. Inténtalo de nuevo cuando termine."
           }
         }
       }
@@ -695,6 +780,23 @@
         }
       }
     },
+    "Automatic cut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic cut"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corte automático"
+          }
+        }
+      }
+    },
     "Automatic sending stopped" : {
       "localizations" : {
         "es" : {
@@ -793,6 +895,23 @@
         }
       }
     },
+    "Beep" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beep"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pitido"
+          }
+        }
+      }
+    },
     "Beep count" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -806,6 +925,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Número de pitidos"
+          }
+        }
+      }
+    },
+    "Beep on cut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beep on cut"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pitido al cortar"
           }
         }
       }
@@ -1006,6 +1142,108 @@
         }
       }
     },
+    "Central Europe" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Central Europe"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Europa central"
+          }
+        }
+      }
+    },
+    "Change Chinese characters?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change Chinese characters?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Cambiar los caracteres chinos?"
+          }
+        }
+      }
+    },
+    "Change automatic cut?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change automatic cut?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Cambiar el corte automático?"
+          }
+        }
+      }
+    },
+    "Change the beep on cut?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the beep on cut?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Cambiar el pitido al cortar?"
+          }
+        }
+      }
+    },
+    "Change the paper width?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the paper width?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Cambiar el ancho del papel?"
+          }
+        }
+      }
+    },
+    "Change the print density?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the print density?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Cambiar la densidad de impresión?"
+          }
+        }
+      }
+    },
     "Change the printer's Bluetooth settings?" : {
       "localizations" : {
         "es" : {
@@ -1018,6 +1256,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Change the printer's Bluetooth settings?"
+          }
+        }
+      }
+    },
+    "Change the printer's DHCP setting?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the printer's DHCP setting?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Cambiar el DHCP de la impresora?"
           }
         }
       }
@@ -1103,6 +1358,23 @@
         }
       }
     },
+    "Change the printer's beeper?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the printer's beeper?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Cambiar el zumbador de la impresora?"
+          }
+        }
+      }
+    },
     "Change the printer's black mark sensitivity?" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1150,6 +1422,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "¿Cambiar el ajuste del zumbador de la impresora?"
+          }
+        }
+      }
+    },
+    "Change the printer's character set?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the printer's character set?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Cambiar el juego de caracteres de la impresora?"
           }
         }
       }
@@ -1234,6 +1523,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "¿Cambiar el idioma de la impresora?"
+          }
+        }
+      }
+    },
+    "Change the printer's network address?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the printer's network address?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Cambiar la dirección de red de la impresora?"
           }
         }
       }
@@ -1405,6 +1711,23 @@
         }
       }
     },
+    "Character set" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Character set"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Juego de caracteres"
+          }
+        }
+      }
+    },
     "Character sets" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1435,6 +1758,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Caracteres"
+          }
+        }
+      }
+    },
+    "Check connection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check connection"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Probar conexión"
+          }
+        }
+      }
+    },
+    "Check that the printer is on and connected, then try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check that the printer is on and connected, then try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisa que la impresora esté encendida y conectada, y vuelve a intentarlo."
           }
         }
       }
@@ -1484,6 +1841,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Chinese Traditional"
+          }
+        }
+      }
+    },
+    "Chinese characters" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chinese characters"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caracteres chinos"
           }
         }
       }
@@ -2210,6 +2584,23 @@
         }
       }
     },
+    "Cut paper" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cut paper"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cortar papel"
+          }
+        }
+      }
+    },
     "Cut position from mark (mm)" : {
       "localizations" : {
         "es" : {
@@ -2321,6 +2712,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cycle"
+          }
+        }
+      }
+    },
+    "Cyrillic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cyrillic"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cirílico"
           }
         }
       }
@@ -2984,6 +3392,40 @@
         }
       }
     },
+    "English" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        }
+      }
+    },
+    "English (US)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English (US)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inglés (EE. UU.)"
+          }
+        }
+      }
+    },
     "Enter 1–16 encoded bytes" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3098,6 +3540,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Error Correction"
+          }
+        }
+      }
+    },
+    "Español" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Español"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Español"
           }
         }
       }
@@ -3384,6 +3843,23 @@
         }
       }
     },
+    "Find" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar"
+          }
+        }
+      }
+    },
     "Firmware Upgrade" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3463,6 +3939,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fijo"
+          }
+        }
+      }
+    },
+    "Fixed address" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fixed address"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirección fija"
           }
         }
       }
@@ -3563,6 +4056,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "G80 Utility"
+          }
+        }
+      }
+    },
+    "Gainscha G80" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gainscha G80"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gainscha G80"
           }
         }
       }
@@ -3847,6 +4357,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ocultar contraseña"
+          }
+        }
+      }
+    },
+    "Home" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Home"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicio"
           }
         }
       }
@@ -4163,6 +4690,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Coreano"
+          }
+        }
+      }
+    },
+    "Language" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Language"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Idioma"
           }
         }
       }
@@ -5139,6 +5683,23 @@
         }
       }
     },
+    "New IP address" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New IP address"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nueva dirección IP"
+          }
+        }
+      }
+    },
     "No" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5207,6 +5768,57 @@
         }
       }
     },
+    "No printer answered. Check that it is on and on this network." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No printer answered. Check that it is on and on this network."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ninguna impresora respondió. Revisa que esté encendida y en esta red."
+          }
+        }
+      }
+    },
+    "No printer found" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No printer found"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontró ninguna impresora"
+          }
+        }
+      }
+    },
+    "No printer is selected. Choose one in the bar above." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No printer is selected. Choose one in the bar above."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay ninguna impresora seleccionada. Elige una en la barra de arriba."
+          }
+        }
+      }
+    },
     "No probe reply. Sent without confirmation." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5269,6 +5881,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Not connected, retrying"
+          }
+        }
+      }
+    },
+    "Nothing answers at %@. Check the address and that the printer is on." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing answers at %@. Check the address and that the printer is on."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada responde en %@. Revisa la dirección y que la impresora esté encendida."
           }
         }
       }
@@ -5520,6 +6149,23 @@
         }
       }
     },
+    "Other receipt printer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other receipt printer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otra impresora de recibos"
+          }
+        }
+      }
+    },
     "P76" : {
       "localizations" : {
         "es" : {
@@ -5645,6 +6291,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Paper Saving"
+          }
+        }
+      }
+    },
+    "Paper and cutting" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paper and cutting"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Papel y corte"
           }
         }
       }
@@ -5913,6 +6576,23 @@
         }
       }
     },
+    "Portuguese" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Portuguese"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Portugués"
+          }
+        }
+      }
+    },
     "Power supply" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6124,6 +6804,23 @@
         }
       }
     },
+    "Print density" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Print density"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Densidad de impresión"
+          }
+        }
+      }
+    },
     "Print logo" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6137,6 +6834,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Imprimir logo"
+          }
+        }
+      }
+    },
+    "Print sample" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Print sample"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imprimir muestra"
           }
         }
       }
@@ -6187,6 +6901,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Print start from cut (mm)"
+          }
+        }
+      }
+    },
+    "Print test page" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Print test page"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imprimir página de prueba"
           }
         }
       }
@@ -6404,6 +7135,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Estado de la impresora"
+          }
+        }
+      }
+    },
+    "Printer type" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Printer type"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tipo de impresora"
+          }
+        }
+      }
+    },
+    "Printers on this network" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Printers on this network"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impresoras en esta red"
           }
         }
       }
@@ -6638,6 +7403,40 @@
         }
       }
     },
+    "Read settings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read settings"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leer configuración"
+          }
+        }
+      }
+    },
+    "Read the printer's settings first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read the printer's settings first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primero lee la configuración de la impresora."
+          }
+        }
+      }
+    },
     "Reading chip options" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6735,6 +7534,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Actualizar estadísticas y estado"
+          }
+        }
+      }
+    },
+    "Relaunch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relaunch"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reiniciar la app"
           }
         }
       }
@@ -7044,6 +7860,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Guardar ajustes"
+          }
+        }
+      }
+    },
+    "Saved. The printer reports %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved. The printer reports %@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardado. La impresora indica %@."
           }
         }
       }
@@ -7372,6 +8205,91 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sent %lld bytes"
+          }
+        }
+      }
+    },
+    "Sent, but reading it back failed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent, but reading it back failed."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado, pero no se pudo volver a leer."
+          }
+        }
+      }
+    },
+    "Sent, but the printer still reports %@. Turn it off and on, then read again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent, but the printer still reports %@. Turn it off and on, then read again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado, pero la impresora sigue indicando %@. Apágala y vuelve a encenderla, y lee de nuevo."
+          }
+        }
+      }
+    },
+    "Sent." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado."
+          }
+        }
+      }
+    },
+    "Sent. Now using %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent. Now using %@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado. Ahora se usa %@."
+          }
+        }
+      }
+    },
+    "Sent. This printer cannot report the setting back." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent. This printer cannot report the setting back."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado. Esta impresora no puede confirmar el ajuste."
           }
         }
       }
@@ -7977,6 +8895,23 @@
         }
       }
     },
+    "Some values were not understood. Check that the printer type is right." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some values were not understood. Check that the printer type is right."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se entendieron algunos valores. Revisa que el tipo de impresora sea el correcto."
+          }
+        }
+      }
+    },
     "Sound and Light Alarm" : {
       "localizations" : {
         "es" : {
@@ -7989,6 +8924,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sound and Light Alarm"
+          }
+        }
+      }
+    },
+    "Spanish / Western Europe" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spanish / Western Europe"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Español / Europa occidental"
           }
         }
       }
@@ -8304,6 +9256,23 @@
         }
       }
     },
+    "System" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sistema"
+          }
+        }
+      }
+    },
     "System Default" : {
       "localizations" : {
         "es" : {
@@ -8332,6 +9301,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Take Paper Timeout (s)"
+          }
+        }
+      }
+    },
+    "Test" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Test"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prueba"
           }
         }
       }
@@ -8585,6 +9571,74 @@
         }
       }
     },
+    "The printer changed before it answered. Read again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The printer changed before it answered. Read again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La impresora cambió antes de responder. Vuelve a leer."
+          }
+        }
+      }
+    },
+    "The printer changed before this was sent. Nothing was sent. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The printer changed before this was sent. Nothing was sent. Try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La impresora cambió antes del envío. No se envió nada. Vuelve a intentarlo."
+          }
+        }
+      }
+    },
+    "The printer did not answer as expected. Check that the printer type is right." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The printer did not answer as expected. Check that the printer type is right."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La impresora no respondió como se esperaba. Revisa que el tipo de impresora sea el correcto."
+          }
+        }
+      }
+    },
+    "The printer is busy. Wait a moment and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The printer is busy. Wait a moment and try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La impresora está ocupada. Espera un momento y vuelve a intentarlo."
+          }
+        }
+      }
+    },
     "The printer selection changed before this command was sent. Nothing was sent." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8631,6 +9685,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No se puede identificar este cargador de arranque. Vuelve a conectarlo e inténtalo de nuevo."
+          }
+        }
+      }
+    },
+    "This printer has no command for this." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This printer has no command for this."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta impresora no tiene un comando para esto."
           }
         }
       }
@@ -9032,6 +10103,23 @@
         }
       }
     },
+    "Use" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar"
+          }
+        }
+      }
+    },
     "Use a fixed USB serial number?" : {
       "localizations" : {
         "es" : {
@@ -9209,6 +10297,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Esperando a %@…"
+          }
+        }
+      }
+    },
+    "What kind of printer is this?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What kind of printer is this?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Qué tipo de impresora es?"
           }
         }
       }

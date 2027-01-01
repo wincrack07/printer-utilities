@@ -154,14 +154,23 @@ func iniData(port: POSPort, ip: String = "10.0.0.1", usbLocation: String = "") -
     Data("[Printer Address]\r\nIP=\(ip)\r\n[Printer Set]\r\nPort Select=\(port.rawValue)\r\n[Mac]\r\nUSBLocation=\(usbLocation)\r\n".utf8)
 }
 
-/// The app with fake transports and no real discovery.
+/// Defaults of their own, so tests never touch the test runner's domain.
+func temporaryDefaults() -> UserDefaults {
+    UserDefaults(suiteName: "PrinterUtilitiesModelTests-" + UUID().uuidString)!
+}
+
+/// The app with fake transports and no real discovery. A nil tool opens Home. Home's Find
+/// answers with `found`, never the network.
 @MainActor
-func makeApp(_ wire: Wire, tool: Tool = .pos) -> AppModel {
+func makeApp(_ wire: Wire, tool: Tool? = .pos, defaults: UserDefaults = temporaryDefaults(),
+             found: [Data] = []) -> AppModel {
     var environment = AppEnvironment()
     environment.posTransports = wire.posFactory
     environment.deviceTransports = wire.deviceFactory
     environment.usbSnapshots = { AsyncStream { $0.finish() } }
     environment.usbDiscover = { [] }
+    environment.defaults = defaults
+    environment.datagrams = { _ in { _, _, _, _, _ in found } }
     return AppModel(settingsURL: temporarySettingsURL(), tool: tool, environment: environment)
 }
 

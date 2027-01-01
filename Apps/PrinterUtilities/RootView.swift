@@ -7,42 +7,63 @@ import SwiftUI
 import UtilitiesCore
 import PrinterUtilitiesModel
 
-/// The main window: tool list in the sidebar, then the shared connection bar, the selected
-/// tool and the shared hex console. The sidebar leaves the toolbar to G80's tabs.
+/// The main window: Home and the two tools (under Advanced) in the sidebar, then the shared
+/// connection bar, Home or the selected tool, and the shared hex console. The sidebar leaves
+/// the toolbar to G80's tabs.
 struct RootView: View {
   @ObservedObject var app: AppModel
   @Binding var tab: Int
   @State private var console = Launch.console ?? UserDefaults.standard.bool(forKey: "showConsole")
   @Environment(\.scenePhase) private var phase
 
-  private var tool: Binding<Tool?> {
-    Binding(get: { app.detect.tool }, set: { if let tool = $0 { app.choose(tool) } })
+  /// Home, or one of the two tools under Advanced.
+  private var item: Binding<SidebarItem?> {
+    Binding(get: { app.showsHome ? .home : .tool(app.detect.tool) }, set: { item in
+      switch item {
+      case .home?: app.showHome()
+      case .tool(let tool)?: app.choose(tool)
+      case nil: break
+      }
+    })
+  }
+
+  private var title: String {
+    if app.showsHome { return L("Home") }
+    return app.detect.tool == .g80 ? L("G80 Utility") : L("POS Printer Test")
   }
 
   var body: some View {
     NavigationSplitView {
-      List(selection: tool) {
-        Label(L("G80 Utility"), systemImage: "wrench.and.screwdriver").tag(Tool.g80)
-        Label(L("POS Printer Test"), systemImage: "printer").tag(Tool.pos)
+      List(selection: item) {
+        Label(L("Home"), systemImage: "house").tag(SidebarItem.home)
           .disabled(app.g80.flashing)
+        Section(L("Advanced")) {
+          Label(L("G80 Utility"), systemImage: "wrench.and.screwdriver").tag(SidebarItem.tool(.g80))
+          Label(L("POS Printer Test"), systemImage: "printer").tag(SidebarItem.tool(.pos))
+            .disabled(app.g80.flashing)
+        }
       }
       .navigationSplitViewColumnWidth(min: 170, ideal: 180, max: 240)
     } detail: {
       VStack(spacing: 12) {
         SharedConnectionBar(app: app, console: $console)
         Divider()
-        switch app.detect.tool {
-        case .g80:
-          G80Workspace(connection: app.connection, tab: $tab, compact: console).environmentObject(app.g80)
-        case .pos:
-          MainView(compact: console).environmentObject(app.pos)
+        if app.showsHome {
+          HomeView(app: app, home: app.home)
+        } else {
+          switch app.detect.tool {
+          case .g80:
+            G80Workspace(connection: app.connection, tab: $tab, compact: console).environmentObject(app.g80)
+          case .pos:
+            MainView(compact: console).environmentObject(app.pos)
+          }
         }
         if console { ConsolePanel(app: app, tool: app.detect.tool) }
       }
       .padding(16)
       .frame(minWidth: 1010, minHeight: console ? 780 : 640)
     }
-    .navigationTitle(app.detect.tool == .g80 ? L("G80 Utility") : L("POS Printer Test"))
+    .navigationTitle(title)
     .background(WindowCloseGuard(blocked: app.g80.flashing))
     .onAppear { app.windowOpened() }
     .onChange(of: phase) { _, state in app.windowActivityChanged(active: state == .active) }
@@ -51,6 +72,12 @@ struct RootView: View {
     }
     .onDisappear { app.windowClosed() }
   }
+}
+
+/// A sidebar row: Home, or a tool under Advanced.
+enum SidebarItem: Hashable {
+  case home
+  case tool(Tool)
 }
 
 /// Firmware flashing must not be interrupted: closing the window is refused like quitting.
