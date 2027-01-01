@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import G80Core
 import POSTestCore
@@ -115,6 +116,8 @@ public enum PrinterCommand: Sendable {
   case autoIPSave(Data)
   /// Driver Print: text submitted to a print queue, with its job title.
   case driverPrint(text: String, title: String)
+  /// Driver Print's “Printer…”: the system print dialog for text, with its job title.
+  case printDialog(text: String, title: String)
 }
 
 /// What happens to a reply.
@@ -305,18 +308,34 @@ public struct DriverSpooler: Sendable {
   public var defaultQueue: @Sendable () async -> String?
   /// Submit text to a queue with a job title; returns the job receipt.
   public var submit: @Sendable (_ text: String, _ queue: String, _ title: String) async throws -> String
+  /// Show the system print dialog for text, preselecting a queue (empty: the system's choice),
+  /// with a job title. The user confirms or cancels it there.
+  public var dialog: @MainActor @Sendable (_ text: String, _ queue: String, _ title: String) -> Void
 
   public init(queues: @escaping @Sendable () async throws -> [String], defaultQueue: @escaping @Sendable () async -> String?,
-              submit: @escaping @Sendable (_ text: String, _ queue: String, _ title: String) async throws -> String) {
+              submit: @escaping @Sendable (_ text: String, _ queue: String, _ title: String) async throws -> String,
+              dialog: @escaping @MainActor @Sendable (_ text: String, _ queue: String, _ title: String) -> Void = { _, _, _ in }) {
     self.queues = queues
     self.defaultQueue = defaultQueue
     self.submit = submit
+    self.dialog = dialog
   }
 
-  /// `lpstat` and `lp`.
+  /// `lpstat`, `lp` and the AppKit print dialog.
   public static let system = DriverSpooler(
     queues: { try await SpoolerPrinting.queues() }, defaultQueue: { await DriverTest.defaultQueue() },
-    submit: { text, queue, title in try await SpoolerPrinting.text(text, queue: queue, title: title) })
+    submit: { text, queue, title in try await SpoolerPrinting.text(text, queue: queue, title: title) },
+    dialog: { text, queue, title in
+      let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+      view.string = text
+      view.font = NSFont.systemFont(ofSize: 12)
+      let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+      if !queue.isEmpty, let printer = NSPrinter(name: queue) { info.printer = printer }
+      let operation = NSPrintOperation(view: view, printInfo: info)
+      operation.jobTitle = title
+      operation.showsPrintPanel = true
+      operation.run()
+    })
 }
 
 // MARK: - The single dispatch
@@ -855,6 +874,18 @@ public struct DriverSpooler: Sendable {
     try await admit(operation)
     guard installed.contains(queue) else { throw OperationRefused.queueUnavailable }
     return try await spooler.submit(text, queue, title)
+  }
+
+  /// Driver Print's “Printer…”: the system print dialog opens only after ``admit(_:)``,
+  /// immediately before it runs, with the queue chosen at the click preselected (empty: the
+  /// system's). The user may pick another queue there; the app cannot tell which device any
+  /// queue drives, so it is refused while any endpoint is quarantined.
+  func showPrintDialog(_ operation: PrinterOperation) async throws {
+    guard case .printDialog(let text, let title) = operation.command, case .spooler(let queue) = operation.destination else {
+      throw OperationRefused.queueUnavailable
+    }
+    try await admit(operation)
+    spooler.dialog(text, queue, title)
   }
 
   /// Net Monitor's transports: a new one per reconnect, each running ``admit(_:)`` before

@@ -450,7 +450,8 @@ struct DriverTestSheet: View {
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack {
-                Button("Printer…") { printWithDialog() }
+                Button("Printer…") { Task { await model.printWithDialog() } }
+                    .disabled(model.busy)
                 Spacer()
                 Button("Driver Print Test") { Task { await model.driverPrint() } }
                     .buttonStyle(.borderedProminent)
@@ -464,18 +465,6 @@ struct DriverTestSheet: View {
         queues = await model.driverQueues()
     }
 
-    /// The system print dialog, then one page per copy (the dialog handles copies).
-    private func printWithDialog() {
-        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        view.string = DriverTest.text
-        view.font = NSFont.systemFont(ofSize: 12)
-        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-        if !model.settings.driverQueue.isEmpty, let printer = NSPrinter(name: model.settings.driverQueue) { info.printer = printer }
-        let operation = NSPrintOperation(view: view, printInfo: info)
-        operation.jobTitle = DriverTest.dialogTitle
-        operation.showsPrintPanel = true
-        operation.run()
-    }
 }
 
 // MARK: - Ping

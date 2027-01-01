@@ -217,6 +217,9 @@ final class FakeSpooler: @unchecked Sendable {
     private var _queues: [String]
     private var _defaultQueue: String?
     private var _jobs: [(queue: String, title: String)] = []
+    private var _dialogs: [(queue: String, title: String)] = []
+    /// Print dialogs “shown”: none is.
+    var dialogs: [(queue: String, title: String)] { lock.withLock { _dialogs } }
     /// Runs inside the default-queue lookup, before it answers.
     var defaultHook: @Sendable () async -> Void = {}
     init(queues: [String] = [], defaultQueue: String? = nil) {
@@ -235,6 +238,8 @@ final class FakeSpooler: @unchecked Sendable {
         }, submit: { [self] _, queue, title in
             lock.withLock { _jobs.append((queue, title)) }
             return "request id is \(queue)-1"
+        }, dialog: { [self] _, queue, title in
+            lock.withLock { _dialogs.append((queue, title)) }
         })
     }
 }

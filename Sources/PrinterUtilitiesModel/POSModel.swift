@@ -758,6 +758,18 @@ public enum POSSheet: Identifiable, Hashable {
         } catch { report(error) }
     }
 
+    /// Driver Print's “Printer…”: the system print dialog, one page per copy, accepted at the
+    /// click and admitted right before it opens. Refused under a quarantine and once the app quits.
+    public func printWithDialog() async {
+        let queue = settings.driverQueue
+        do {
+            let operation = try dispatch.acceptExplicit(
+                .printDialog(text: DriverTest.text, title: DriverTest.dialogTitle), owner: .pos,
+                destination: .spooler(queue: queue), name: queue, detail: nil)
+            try await dispatch.showPrintDialog(operation)
+        } catch { report(error) }
+    }
+
     /// The installed print queues, for the Driver Print picker.
     public func driverQueues() async -> [String] { (try? await dispatch.spooler.queues()) ?? [] }
 

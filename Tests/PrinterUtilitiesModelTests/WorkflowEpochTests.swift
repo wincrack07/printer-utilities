@@ -67,4 +67,23 @@ final class WorkflowEpochTests: XCTestCase {
         XCTAssertEqual(a.restartNeeded, ["127.0.0.1:9100"])
         await a.shutdown()
     }
+
+    /// Driver Print's “Printer…” is admitted right before the dialog opens: refused under a
+    /// quarantine and once the app quits (finding 4). No dialog is shown in tests.
+    func testThePrintDialogIsAdmittedLikeEveryOtherWrite() async throws {
+        let spooler = FakeSpooler(queues: ["Office"]), a = makeApp(Wire(), spooler: spooler)
+        a.updateSettings { $0.driverQueue = "Office" }
+        a.dispatch.frameInterrupted(.usb(printerA))
+        await a.pos.printWithDialog()
+        XCTAssertTrue(spooler.dialogs.isEmpty, "quarantined")
+        XCTAssertEqual(a.pos.status, "The last transfer to this printer stopped partway. Switch it off and on first.")
+        a.acknowledgeRestart("01100000")
+        await a.pos.printWithDialog()
+        XCTAssertEqual(spooler.dialogs.map(\.queue), ["Office"])
+        XCTAssertEqual(spooler.dialogs.map(\.title), [DriverTest.dialogTitle])
+        await a.prepareToQuit()
+        await a.pos.printWithDialog()
+        XCTAssertEqual(spooler.dialogs.count, 1, "after the quit")
+        XCTAssertTrue(spooler.jobs.isEmpty)
+    }
 }
