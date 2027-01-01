@@ -212,7 +212,7 @@ extension Parameters {
   /// waits for the gate. The app pins the Firmware tab, refuses tool switches, window close
   /// and quit while it is set.
   @Published public private(set) var flashing = false
-  /// True until the update's first HID write; only then may Cancel stop it.
+  /// True until the update's first HID write is about to start; only then may Cancel stop it.
   @Published public private(set) var flashCancellable = false
   /// The updater's waits between protocol steps.
   public var updaterDelay: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -684,8 +684,9 @@ extension Parameters {
           }
         }
       } catch {
-        // A transfer that failed after its first HID write is an interrupted frame.
-        if !flashCancellable { dispatch.frameInterrupted(operation.destination) }
+        // A transfer that failed once a report was handed to the transport is an interrupted
+        // frame; a cancel before that touched nothing.
+        if await updater.reportsHandedOver > 0 { dispatch.frameInterrupted(operation.destination) }
         throw error
       }
       alert = L("Upgrade completed. Close the print head.")

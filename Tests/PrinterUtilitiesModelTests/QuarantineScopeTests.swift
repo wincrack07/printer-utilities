@@ -255,4 +255,25 @@ final class QuarantineScopeTests: XCTestCase {
         XCTAssertEqual(a.restartNeeded.count, 1)
         await a.shutdown()
     }
+
+    // MARK: 12. Cancel before the first HID report
+
+    /// Cancel while the bootloader opens: no report reached the transport, so nothing is
+    /// quarantined.
+    func testCancellingAFlashBeforeItsFirstReportQuarantinesNothing() async throws {
+        let wire = Wire(), a = makeApp(wire, tool: .g80), barrier = Barrier()
+        let hid = HIDPrinter(vendorID: 0x28E9, productID: 0x028B, locationID: 0x0110_0000, product: "GD32 IAP", usagePage: nil,
+                             usage: nil, inputSize: 65, outputSize: 65, registryEntryID: 77)
+        a.dispatch.hidDiscover = { [hid] }
+        a.dispatch.hidTransport = { _ in FakeTransport(label: "hid", wire: wire) }
+        wire.openHook = { _ in await barrier.wait() }
+        XCTAssertTrue(a.g80.flash(try Firmware(binary: Data(repeating: 1, count: 62)), to: hid))
+        guard await eventually(.seconds(3), { barrier.entered }) else { barrier.release(); return XCTFail() }
+        a.g80.cancel()
+        barrier.release()
+        await a.g80.stopAll()
+        XCTAssertEqual(wire.writes, [])
+        XCTAssertEqual(a.restartNeeded, [])
+        await a.shutdown()
+    }
 }

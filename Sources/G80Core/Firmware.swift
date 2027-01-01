@@ -146,6 +146,9 @@ public actor Updater {
     case finished
   }
   private var busy = false
+  /// Reports handed to the transport so far, counted just before each write call: once it is
+  /// above zero the bootloader may have received part of the update.
+  public private(set) var reportsHandedOver = 0
   private let transport: any PrinterTransport
   private let inputSize: Int
   private let outputSize: Int
@@ -164,6 +167,7 @@ public actor Updater {
   private func issue(_ payload: Data) async throws {
     try Task.checkCancellation()
     try await transport.discardInput()
+    reportsHandedOver += 1
     if let hid = transport as? HIDTransport {
       try await hid.setOutputReport(payload, id: 1, size: outputSize, timeout: .seconds(2))
     } else {
