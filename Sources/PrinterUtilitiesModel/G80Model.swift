@@ -224,10 +224,16 @@ extension Parameters {
   /// the operation it belongs to; they share the loop's lease and connection.
   private var monitorOperation: PrinterOperation?
   private var timedOperation: PrinterOperation?
-  /// Timed sends completed in the current run.
-  private var timedSends = 0
-  /// The count last written to the log for the current run.
-  private var timedLogged = 0
+  /// One timed send run and its own count: a send of a stopped run that lands after a new run
+  /// started counts for the run it belongs to.
+  private final class TimedRun {
+    /// Sends completed in this run.
+    var sends = 0
+    /// The count last written to the log for this run.
+    var logged = 0
+  }
+  /// The current (or last stopped) timed send run.
+  private var timedRun = TimedRun()
   private var action: Task<Error?, Never>?
   private var opened: [Session] = []
   private var timer: Task<Void, Never>?
@@ -920,12 +926,14 @@ extension Parameters {
     if send {
       repeating = false
       timedOperation = nil
-      reportTimedStop()
+      reportTimedStop(timedRun)
     } else {
       monitoring = false
       monitorOperation = nil
       live = ""
     }
+    // A frame being written is finished first: say so instead of appearing stuck.
+    if dispatch.framesRunning > 0 { notice = L("Finishing the transfer…") }
     if !timing {
       stopping = true
       timer?.cancel()
@@ -949,8 +957,7 @@ extension Parameters {
       // The timed send keeps its own operation: each tick checks it, even when it joins a
       // monitor accepted later.
       timedOperation = operation
-      timedSends = 0
-      timedLogged = 0
+      timedRun = TimedRun()
       sendEvery = every
       nextSend = .now + every
       repeating = true
@@ -984,6 +991,7 @@ extension Parameters {
       monitoring = false
       repeating = false
       live = ""
+      if notice == L("Finishing the transfer…") { notice = nil }
     }
     do {
       // Both timers hold the gate for their whole run, so the other tool cannot send between ticks.
@@ -1000,6 +1008,7 @@ extension Parameters {
           nextTick = .now + .seconds(1)
         }
         if repeating && nextSend <= .now, let timed = timedOperation, case .g80(.timedSend(let bytes, _)) = timed.command {
+          let run = timedRun
           do {
             try await dispatch.admit(timed)
             // The run is checked again right before the write: Stop or a refusal while the
@@ -1015,9 +1024,9 @@ extension Parameters {
             if let refused = ended.refused { timedRunStale(timed, refused) }
             continue
           }
-          timedSends += 1
+          run.sends += 1
           // Stopped while this send was being written: the count shown includes it.
-          if timedOperation?.id != timed.id { reportTimedStop() }
+          if timedOperation?.id != timed.id { reportTimedStop(run) }
           if self.current(operation) { lights[kind] = true }
           nextSend = .now + sendEvery
         }
@@ -1025,14 +1034,16 @@ extension Parameters {
         try await Task.sleep(until: min(wake, .now + .milliseconds(50)), clock: .continuous)
       }
     } catch {
-      if !Task.isCancelled {
+      // A frame that failed is always reported, even after Stop or the window closing: its
+      // printer is quarantined and the user must know why.
+      if !Task.isCancelled || error is FrameInterrupted {
         if !(error is GateBusyError) && !(error is OperationRefused) && current(operation) { lights[kind] = false }
-        if repeating && timedSends > 0 { stoppedRepeating(error) } else { problem(error) }
+        if repeating || error is FrameInterrupted { stoppedRepeating(error) } else { problem(error) }
       }
     }
     // Every other end of a timed send (the window closing, the printer unplugged) still says
     // how many sends completed.
-    if repeating { reportTimedStop() }
+    if repeating { reportTimedStop(timedRun) }
     await printer?.stop()
   }
 
@@ -1056,23 +1067,25 @@ extension Parameters {
     stoppedRepeating(refused)
   }
 
-  /// The timed send stopped (Stop, the window closing, the printer unplugged): say how many
-  /// sends completed, in the footer and once per count in the traffic log.
-  private func reportTimedStop() {
-    guard timedSends > 0 else { return }
-    notice = String(format: L("Timed send stopped. Sends completed: %lld."), Int64(timedSends))
-    guard timedLogged != timedSends, let notice else { return }
-    timedLogged = timedSends
+  /// A timed send run stopped (Stop, the window closing, the printer unplugged): say how many
+  /// sends it completed, in the footer and once per count in the traffic log.
+  private func reportTimedStop(_ run: TimedRun) {
+    guard run.sends > 0 else { return }
+    notice = String(format: L("Timed send stopped. Sends completed: %lld."), Int64(run.sends))
+    guard run.logged != run.sends, let notice else { return }
+    run.logged = run.sends
     connection.log.append(.info, Data(), note: notice)
   }
 
-  /// The timed send stopped after some sends: say how many, never “nothing was sent”.
+  /// The current timed send run stopped: say how many sends it completed, never “nothing was
+  /// sent”.
   private func stoppedRepeating(_ error: Error) {
-    guard timedSends > 0 else { return problem(error) }
-    if error as? OperationRefused == .windowClosed { return reportTimedStop() }
-    timedLogged = timedSends
+    let run = timedRun
+    guard run.sends > 0 else { return problem(error) }
+    if error as? OperationRefused == .windowClosed { return reportTimedStop(run) }
+    run.logged = run.sends
     let reason = error is OperationRefused ? POSAppModel.reason(error) : explanation(error)
-    alert = String(format: L("Timed send stopped. Sends completed: %lld."), Int64(timedSends)) + " " + reason
+    alert = String(format: L("Timed send stopped. Sends completed: %lld."), Int64(run.sends)) + " " + reason
     connection.log.append(.error, Data(), note: alert)
   }
 

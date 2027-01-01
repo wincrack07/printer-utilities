@@ -354,6 +354,8 @@ public enum POSSheet: Identifiable, Hashable {
     public func setAutoSend(_ on: Bool) {
         if !on {
             autoSendTask?.cancel()
+            // A frame being written is finished first: say so instead of appearing stuck.
+            if autoSendTask != nil, dispatch.framesRunning > 0 { status = L("Finishing the transfer…") }
             return
         }
         guard !autoSending else { return }
