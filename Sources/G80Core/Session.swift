@@ -66,10 +66,23 @@ public actor Session {
     try await link.exchange(bytes, responseLength: count, timeout: timeout)
   }
 
+  /// The largest write: at the slowest supported link (serial at 9600 baud, about 900
+  /// bytes a second) its deadline is 30 minutes. A larger write is refused before the port is
+  /// opened, so a frame never runs, and quitting never waits, longer than that.
+  public static let largestWrite = (1_800 - 10) * 900
+
+  /// A write's deadline: 10 s, plus its bytes at the slowest supported link (about 900 bytes a
+  /// second), so a serial gallery upload at 9600 baud can finish.
+  public static func writeDeadline(bytes: Int) -> Duration { .seconds(bytes / 900 + 10) }
+
+  /// Refuse, before anything is opened, bytes that could not be written within 30 minutes.
+  private static func fits(_ packets: [Data]) throws {
+    guard packets.allSatisfy({ $0.count <= largestWrite }) else { throw G80Error.tooLarge }
+  }
+
   private func write(_ bytes: Data, frame: Bool = false) async throws {
-    // Allow for serial gallery uploads at the lowest supported line rate.
-    let seconds = max(10, bytes.count / 900 + 10)
-    try await link.write(bytes, options: .init(timeout: .seconds(seconds), frame: frame))
+    try Self.fits([bytes])
+    try await link.write(bytes, options: .init(timeout: Self.writeDeadline(bytes: bytes.count), frame: frame))
   }
 
   /// G010–G012 Probe one independently selected interface.
@@ -93,6 +106,7 @@ public actor Session {
   /// cancellable, and once its first byte is written the packet is sent to the end.
   public func send(_ packets: [Data], skipUSBProbe: Bool = false, frame: Bool = false) async throws {
     guard !packets.isEmpty, packets.allSatisfy({ !$0.isEmpty }) else { throw G80Error.invalid }
+    try Self.fits(packets)
     try await transaction(probe: !(kind == .usb && skipUSBProbe)) {
       for data in packets {
         try Task.checkCancellation()
@@ -111,6 +125,7 @@ public actor Session {
   /// immediately before the write, after the port is open; throwing stops the tick unsent.
   public func timedSend(_ bytes: Data, check: @Sendable () async throws -> Void = {}) async throws {
     guard !bytes.isEmpty else { throw G80Error.invalid }
+    try Self.fits([bytes])
     try await transaction(probe: false, keep: true) {
       if kind == .ethernet { try await link.discardInput() }
       try await check()

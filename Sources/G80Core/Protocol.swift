@@ -15,6 +15,8 @@ public enum G80Error: String, Error, Sendable {
   case gallery = "Select 1–255 logos up to 640 × 2304 pixels"
   case target = "Select a printer"
   case password = "Incorrect password"
+  /// More than ``Session/largestWrite`` bytes in one write.
+  case tooLarge = "Too large to send in one transfer"
 }
 
 /// G010–G012. Values are the on-wire selector bytes.

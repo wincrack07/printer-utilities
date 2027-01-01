@@ -10027,6 +10027,22 @@
         }
       }
     },
+    "Too large to send in one transfer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too large to send in one transfer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demasiado grande para enviarlo en una transferencia"
+          }
+        }
+      }
+    },
     "Traditional" : {
       "localizations" : {
         "es" : {
