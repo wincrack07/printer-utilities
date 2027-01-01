@@ -146,6 +146,11 @@ only from the live selection or an explicit typed destination:
   (including a firmware update or a frame that started), Net Monitor and the console, then
   every frame still being written, closes the POS link's idle port, and only then stops USB
   discovery. The window's open and close run as one serial sequence.
+- **Quitting.** `AppDelegate` answers “later” and calls `AppModel.prepareToQuit()`: the same
+  synchronous refusal as closing the window, then the whole `shutdown()` above, and only
+  when it returned (every frame written, G80's session and the POS port closed) does it let
+  AppKit quit. A serial port's close runs `tcdrain`, so output still queued in the driver
+  reaches the printer before the process exits.
 - **Nothing changes the destination under work.** `AppModel.targetLocked` still refuses bar
   changes, imports and Port Settings while work holds or waits for the gate; the check
   covers whatever gets past it.
@@ -167,10 +172,38 @@ wait for it; G80's footer says “Finishing the transfer…” and hides Cancel
 still stops it, and the message gives the bytes sent of the total and asks to switch the
 printer off and on (`FrameInterrupted`).
 
+What is a frame is decided where the bytes reach a port, not by the button that built them:
+`POSLink.send` (every POS write) and `AdmittedTransport.write` (every G80 write and console
+write) treat any write whose bytes hold an NV definition or erasure as a frame
+(`NVDefinition.found(in:)` in PrinterKit): `FS q` anywhere, or the complete header of
+`GS ( L` / `GS 8 L` with m = 48 and function 65–68 (delete or define NV graphics) or 83–84
+(define download graphics). Image data that happens to contain those bytes is shielded too;
+nothing is ever changed, only protected from cancellation. An `AdmittedTransport` closed
+while a frame is being written (the console's disconnect) waits for it first.
+
+After a frame stopped partway, its printer may be waiting for the rest, so nothing more is
+sent there: `PrinterDispatch.frameInterrupted` records the destination's endpoint (host and
+port, USB location or serial path) before the next queued call runs, and `admit` refuses
+every operation for it (`OperationRefused.restartNeeded`: “The last transfer to this printer
+stopped partway. Switch it off and on first.”). Work already queued behind the frame fails
+with that message, and AutoSend, G80's timed send and its monitor stop at their next check.
+The connection bar shows **Switch the printer off and on** with **Restarted**
+(`AppModel.acknowledgeRestart()`), which lets writes to it again. The console's own
+connection is not covered.
+
+**Deadlines.** A POS step has 30 s. A G80 write has 10 s plus its bytes at the slowest
+supported link (serial at 9600 baud, about 900 bytes a second: `Session.writeDeadline`), so a
+serial gallery upload can finish. A G80 write is at most `Session.largestWrite` (1 611 000
+bytes, a 30-minute deadline); a larger one is refused before the port is opened with “Too
+large to send in one transfer”. So no frame, and no quit waiting for one, lasts more than
+30 minutes. The bytes of every accepted write are unchanged.
+
 | Sequence | Kind |
 | --- | --- |
 | POS NV logo `FS q` (one logo, or `1C 71 n` and each image), `GS 8 L` definition, and the NV erasures (`FS q` blank logo, `GS ( L` clear one and clear all) | one frame (`POSStep.frame`, `POSStep.continues`, `POSTestCore/Logos.swift`; run by `POSLink.send`) |
 | G80 logo download (`G80.logos`, one write) | one frame (`Session.send(_:frame:)`, `WriteOptions.frame`; `AdmittedTransport` runs it in its own task after the check) |
+| G80 Erase logos (`G80.clearLogo`, a 15-byte `FS q` of one blank logo) | one frame: recognised by `AdmittedTransport` from its bytes |
+| Any other write holding an NV definition or erasure: POS free-form and console sends, G80's editor (Send, timed send), the hex console, a file sent as bytes | one frame per write that holds it (`NVDefinition`); a definition split across two separate writes cannot be recognised and is not shielded |
 | G80 firmware transfer (`Updater` over HID) | one frame: admitted once in `firmwareTransport`; Cancel only before the first HID write (`flashCancellable`), then nothing cancels it; closing the window and quitting are refused, and `AppModel.shutdown()` waits for it |
 | POS print copies, QR (four commands), `FS p` / `GS L` print + feed + cut, sample + cut, the two sensitivity settings, Home's sample job | independent steps |
 | G80 setters, cuts, the three factory-default stages, interface-test probes, Home's address (two setters) | independent packets |
@@ -209,8 +242,8 @@ what guards it. File references are to `Sources/` unless they start with `Apps/`
 
 | Writer | Sends | Printer payload | Guard |
 | --- | --- | --- | --- |
-| `PrinterDispatch.transport(for:at:)` (`PrinterUtilitiesModel/Operations.swift`) | G80 actions, probes, timers | yes | `AdmittedTransport` runs `admit` on every open, write and exchange; a frame write then runs to the end in its own task |
-| `PrinterDispatch.sendPOS(_:)` → `POSLink.send(_:to:)` (`POSTestCore/POSLink.swift`) | every POS command, Set New IP, New ID, Test Print, AutoSend, Home's POS jobs | yes | `admit` before each step and again after the port is opened, except inside a frame |
+| `PrinterDispatch.transport(for:at:)` (`PrinterUtilitiesModel/Operations.swift`) | G80 actions, probes, timers | yes | `AdmittedTransport` runs `admit` on every open, write and exchange; a frame write (marked, or holding an NV definition) then runs to the end in its own task |
+| `PrinterDispatch.sendPOS(_:)` → `POSLink.send(_:to:)` (`POSTestCore/POSLink.swift`) | every POS command, Set New IP, New ID, Test Print, AutoSend, Home's POS jobs | yes | `admit` before each step and again after the port is opened, except inside a frame (marked, or holding an NV definition) |
 | `PrinterDispatch.firmwareTransport(_:)` (`:643`) | firmware image over HID | yes | `admit` once before the `HIDTransport` is made; the transfer is one frame |
 | `PrinterDispatch.connectConsole(_:on:)` (`:656`) | nothing until a write | no | `admit`, then an admitted transport bound to the connection |
 | `PrinterDispatch.writeConsole(_:on:)` (`:668`) | console bytes | yes | `admit`, then the permit for exactly those bytes on that connection |

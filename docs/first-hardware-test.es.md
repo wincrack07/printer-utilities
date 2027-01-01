@@ -132,6 +132,12 @@ valor anterior y cómo lo vas a restaurar. Tras una dirección nueva, Inicio la 
 cuando la impresora responde en ella; si dice que sigue usando la anterior, apaga y enciende
 la impresora y usa Buscar.
 
+En una G80, esa comprobación escribe en la dirección nueva: la sonda `1F 1B 10 04 00` y la
+lectura de la IP `1F 1B 1F 53 5A 4A 42 5A 46 30 10 01`, hasta tres veces, con un segundo entre
+cada una. Cuenta con verlas en una captura. La comprobación no distingue la impresora de un
+segundo dispositivo que haya tomado la misma IP entre las dos conexiones, así que deja la
+dirección nueva sin usar en la red de prueba.
+
 No pruebes las credenciales Wi-Fi en la primera sesión.
 
 Firmware: solo en una impresora de repuesto, con un firmware verificado para ese modelo exacto

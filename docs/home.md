@@ -129,7 +129,9 @@ Those values come from the last read, so:
 
 - `PrinterDispatch` counts, per group, every admitted write that may have changed it
   (`changeCount`). Reads, cuts, tests, counters, logos and packets for another known setting
-  count for none; a DIP packet counts for the DIP, a cut beep packet for the cut beep; bytes
+  count for none; exactly one whole DIP packet counts for the DIP, exactly one whole cut beep
+  packet for the cut beep; anything longer or concatenated (an editor transfer holding a cut
+  beep and a DIP packet, say) counts for both, like bytes the app cannot classify; bytes
   the app cannot classify (POS sends, the console, firmware, Factory Default, other bytes) count
   for both. A write to any printer counts, because the app cannot tell whether a network
   address and a USB attach are the same printer.
@@ -160,3 +162,14 @@ connection bar follows:
 If the check fails, the bar stays on the old address and the card says so. If it passes, the
 bar follows and the family choice moves with it, settled. If another family is remembered
 for the new address, that choice is kept and Home asks.
+
+Before the bar or the remembered family changes, Home checks again that the window session
+and the bar's printer are still the ones the change was accepted for. If the user chose
+another printer meanwhile (the POS check does not hold the bar), nothing else changes and
+the card says **Sent. The printer selection changed meanwhile: nothing else was changed.**
+
+The G80 check writes to the new address: the probe `1F 1B 10 04 00`, then the IP read
+`1F 1B 1F 53 5A 4A 42 5A 46 30 10 01`, once per attempt, up to three times. The check
+confirms that a printer answers at the new address with that address; it cannot tell
+whether that is the same printer or a second device that took the same IP between the two
+connections.

@@ -126,6 +126,11 @@ first, and how you will restore it. After a new address, Home follows it only on
 printer answers there; if it says it is still using the old one, switch the printer off and
 on and use Find.
 
+On a G80, that check writes to the new address: the probe `1F 1B 10 04 00` and the IP read
+`1F 1B 1F 53 5A 4A 42 5A 46 30 10 01`, up to three times, a second apart. Expect them in a
+capture. The check cannot tell the printer apart from a second device that took the same IP
+between the two connections, so keep the new address unused on the test network.
+
 Do not test Wi-Fi credentials in the first session.
 
 Firmware: only on a spare printer, with firmware you have verified for that exact model and
