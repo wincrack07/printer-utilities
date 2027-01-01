@@ -8,24 +8,22 @@ import PrinterUtilitiesModel
 
 struct AutoIPSheet: View {
     @EnvironmentObject private var model: POSAppModel
-    @State private var devices: [AutoIPDevice] = []
-    @State private var selection: AutoIPDevice.ID?
-    @State private var searching = false
-    @State private var ip = ""
-    @State private var mask = ""
-    @State private var gateway = ""
-    @State private var dhcp = false
 
-    private var selected: AutoIPDevice? { devices.first { $0.id == selection } }
+    var body: some View { AutoIPPanel(search: model.autoIP) }
+}
+
+struct AutoIPPanel: View {
+    @EnvironmentObject private var model: POSAppModel
+    @ObservedObject var search: AutoIPModel
 
     var body: some View {
         SheetFrame(title: "Auto Set IP", width: 620) {
             HStack {
-                Button("Search") { Task { await search() } }.disabled(searching)
-                if searching { ProgressView().controlSize(.small) }
+                Button("Search") { Task { await search.search() } }.disabled(search.searching)
+                if search.searching { ProgressView().controlSize(.small) }
                 Spacer()
             }
-            Table(devices, selection: $selection) {
+            Table(search.devices, selection: $search.selection) {
                 TableColumn("MAC") { Text(verbatim: $0.macText).monospaced() }
                 TableColumn("IP") { Text(verbatim: $0.ip.description) }
                 TableColumn("Mask") { Text(verbatim: $0.mask.description) }
@@ -34,67 +32,39 @@ struct AutoIPSheet: View {
                 TableColumn("DHCP") { Text(verbatim: $0.dhcp ? "✓" : "") }
             }
             .frame(height: 160)
-            .onChange(of: selection) { _ in fill() }
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
                 GridRow {
                     Text("IP Address")
-                    IPv4Field($ip).frame(width: 180).accessibilityLabel(Text("IP Address"))
+                    IPv4Field($search.ip).frame(width: 180).accessibilityLabel(Text("IP Address"))
                 }
                 GridRow {
                     Text("Subnet Mask")
-                    IPv4Field($mask).frame(width: 180).accessibilityLabel(Text("Subnet Mask"))
+                    IPv4Field($search.mask).frame(width: 180).accessibilityLabel(Text("Subnet Mask"))
                 }
                 GridRow {
                     Text("Gateway")
-                    IPv4Field($gateway).frame(width: 180).accessibilityLabel(Text("Gateway"))
+                    IPv4Field($search.gateway).frame(width: 180).accessibilityLabel(Text("Gateway"))
                 }
             }
-            .disabled(dhcp)
-            Toggle("DHCP", isOn: $dhcp)
+            .disabled(search.dhcp)
+            Toggle("DHCP", isOn: $search.dhcp)
             HStack {
-                Button("Test Print") { Task { await testPrint() } }.disabled(IPv4Octets(ip) == nil)
+                Button("Test Print") {
+                    // The address is fixed at the click.
+                    let chinese = Locale.current.language.languageCode?.identifier == "zh"
+                    model.submit(search.prepareTestPrint(chinese: chinese))
+                }
+                .disabled(IPv4Octets(search.ip) == nil)
                 Spacer()
                 ConfirmedPrinterButton(L("Save"), question: L("Send the new network settings to the selected printer?")) {
                     // The device selected here is the destination, not the connection bar's printer.
-                    guard let device = selected else {
-                        model.report(POSError.noDeviceSelected)
-                        return nil
-                    }
-                    return model.prepareAutoIPSave(device: device, ip: ip, mask: mask, gateway: gateway, dhcp: dhcp)
+                    search.prepareSave()
                 } perform: { operation in
                     await model.autoIPSave(operation)
                 }
-                .disabled(selected == nil)
+                .disabled(search.selected == nil)
             }
         }
-    }
-
-    private func exchange() -> DatagramExchange {
-        let interface = model.localAddresses.first { $0.address == model.localIP }
-        return AutoIP.udpExchange(interface: interface)
-    }
-
-    private func search() async {
-        searching = true
-        defer { searching = false }
-        devices = []
-        do {
-            devices = try await AutoIP.search(exchange: exchange())
-            model.status = String(format: L("%lld printers found"), Int64(devices.count))
-        } catch { model.report(error) }
-    }
-
-    private func fill() {
-        guard let device = selected else { return }
-        ip = device.ip.description
-        mask = device.mask.description
-        gateway = device.gateway.description
-        dhcp = device.dhcp
-    }
-
-    private func testPrint() async {
-        let chinese = Locale.current.language.languageCode?.identifier == "zh"
-        await model.autoIPTestPrint(ip: ip, chinese: chinese)
     }
 }
 

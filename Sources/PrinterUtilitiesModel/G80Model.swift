@@ -43,8 +43,9 @@ public enum G80Command: Sendable {
   /// One Wi-Fi field: the value and the packet built from it.
   case writeWireless(Wireless, value: String, packet: Data)
   case identify
-  /// The serial number and the packet built from it.
-  case writeSerial(String, packet: Data)
+  /// The serial number typed, the packet built from it and the number that packet carries
+  /// (at most 32 bytes).
+  case writeSerial(String, packet: Data, sent: String)
   /// Read the fields `form` selects.
   case readSelected(Parameters)
   /// One setter, or every selected one (nil): the packets and the values they were built
@@ -85,7 +86,8 @@ public enum G80Command: Sendable {
     case .cuts(let count): return count
     case .labeled(_, let detail): return detail
     case .writeWireless(let field, let value, _): return field == .password ? Self.redacted : value
-    case .writeSerial(let serial, _): return serial
+    case .writeSerial(let typed, _, let sent):
+      return sent == typed ? sent : sent + "\n" + L("Longer than 32 bytes: only this part is sent.")
     case .write(let field, _, let values):
       let fields = field.map { [$0] } ?? Parameter.allCases.filter(values.sends)
       return fields.compactMap { field in
@@ -98,6 +100,16 @@ public enum G80Command: Sendable {
       return lines.isEmpty ? nil : lines.joined(separator: "\n")
     case .timedSend(_, let every):
       return "\(Int64((every / .milliseconds(1)).rounded())) ms"
+    default: return nil
+    }
+  }
+
+  /// The packets it writes, when it writes several independent ones; nil otherwise.
+  var steps: Int? {
+    switch self {
+    case .send(let packets, _), .labeled(let packets, _), .write(_, let packets, _): return packets.count
+    case .factoryDefault(let packets, _): return packets.count + 2
+    case .cuts(let count): return Int(count)
     default: return nil
     }
   }
@@ -123,9 +135,12 @@ extension Parameters {
     case .gateway: return gateway
     case .mac: return mac
     case .beep:
-      let number = { (value: Int) in value < 0 ? "—" : String(value) }
-      return [beep.enabled < 0 ? "—" : L(["Off", "On"][beep.enabled]), number(beep.duration), number(beep.count)]
-        .joined(separator: " · ")
+      // The values the packet carries, as the printer receives them.
+      guard (-1...1).contains(beep.enabled) else { return nil }
+      let written = beep.written
+      return [written.enabled.map { L(["Off", "On"][$0]) } ?? "—",
+              String(format: L("%@: %@"), L("Duration"), String(written.duration)),
+              String(format: L("%@: %@"), L("Beep count"), String(written.count))].joined(separator: " · ")
     case .bits:
       guard dip.baud >= 0 else { return nil }
       let switches = DIP.switches.indices.map { i in
@@ -202,8 +217,12 @@ extension Parameters {
   @Published public private(set) var timerDevice: USBPrinter?
   /// The operation the running timer loop was accepted as, fixed when it started.
   private var timerOperation: PrinterOperation?
-  /// The timed send's bytes, fixed when it was accepted.
-  private var timedBytes = Data()
+  /// The status monitor and the timed send, each as accepted: every tick is checked against
+  /// the operation it belongs to; they share the loop's lease and connection.
+  private var monitorOperation: PrinterOperation?
+  private var timedOperation: PrinterOperation?
+  /// Timed sends completed in the current run.
+  private var timedSends = 0
   private var action: Task<Error?, Never>?
   private var opened: [Session] = []
   private var timer: Task<Void, Never>?
@@ -379,25 +398,36 @@ extension Parameters {
     }
   }
 
-  /// A session on the operation's destination, or one of its probes.
+  /// A session on the operation's destination, or one of its probes. Its transport checks
+  /// the operation before every open and every write.
   private func session(_ operation: PrinterOperation, at destination: PrinterDestination? = nil) async throws -> Session {
+    try await link(operation, at: destination).session
+  }
+
+  private func link(_ operation: PrinterOperation, at destination: PrinterDestination? = nil) async throws
+    -> (session: Session, transport: AdmittedTransport)
+  {
     let target = destination ?? operation.destination
     let link = try dispatch.transport(for: operation, at: target)
     if !operation.sensitive { await link.setTrafficLog(connection.log) }
     let kind = Self.interface(target)
     let printer = Session(link, kind: kind, timeout: kind == .serial ? .milliseconds(500) : .seconds(2))
     if busy { opened.append(printer) }
-    return printer
+    return (printer, link)
   }
 
   private func execute(_ command: G80Command, _ operation: PrinterOperation) async throws {
     if case .interfaceTest(let tests) = command { return try await interfaceTest(tests, operation) }
     let kind = Self.interface(operation.destination)
+    let (printer, link) = try await self.link(operation)
     do {
-      try await execute(command, on: session(operation), operation)
+      try await execute(command, on: printer, operation)
       if current(operation) { lights[kind] = true }
     } catch {
       if current(operation), !(error is OperationRefused) { lights[kind] = false }
+      // Independent packets stop between packets; say how many were written.
+      let sent = await link.completedWrites
+      if let total = command.steps, sent > 0, sent < total { throw PartialSend(sent: sent, total: total, reason: error) }
       throw error
     }
   }
@@ -453,7 +483,7 @@ extension Parameters {
         serial = info.serial.replacingOccurrences(of: "\0", with: "")
         model = info.model.replacingOccurrences(of: "\0", with: "")
       }
-    case .writeSerial(let value, let packet):
+    case .writeSerial(let value, let packet, _):
       try await printer.send([packet])
       if current(operation), serial == value { serial = "" }
     case .readSelected(let request):
@@ -522,11 +552,15 @@ extension Parameters {
 
   private func explanation(_ error: Error) -> String {
     switch error {
+    case let partial as PartialSend:
+      return String(format: L("%lld of %lld steps sent, then it stopped. %@"), Int64(partial.sent), Int64(partial.total),
+                    partial.reason is OperationRefused ? POSAppModel.reason(partial.reason) : explanation(partial.reason))
     case let error as GateBusyError: return GateText.refusal(error)
     case is DestinationChanged: return L("The printer changed after its settings were read. Read them again.")
     case OperationRefused.destinationChanged, OperationRefused.windowClosed:
       return L("The printer selection changed before this command was sent. Nothing was sent.")
     case OperationRefused.noPrinter: return L(G80Error.target.rawValue)
+    case OperationRefused.interfaceGone, OperationRefused.queueUnavailable: return POSAppModel.message(for: error)
     case let error as TransportError: return GateText.transport(error)
     case let error as G80Error: return L(error.rawValue)
     case FirmwareFileError.shortRecord(let line):
@@ -656,7 +690,9 @@ extension Parameters {
     if status != nil { status = nil }
     if !counters.isEmpty { counters = [:] }
     if fieldsRead != nil { fieldsRead = nil }
-    if !timing && !live.isEmpty { live = "" }
+    // The monitor's text belongs to the printer it watches: cleared at once, shown again only
+    // by a tick on the printer the bar selects.
+    if !live.isEmpty { live = "" }
   }
 
   /// The form no longer matches what a printer holds (another printer, or a loaded profile).
@@ -748,7 +784,13 @@ extension Parameters {
   public func prepareSerial() -> PrinterOperation? {
     destinationMayHaveChanged()
     let value = serial
-    do { return prepare(.writeSerial(value, packet: try G80.serial(value, encoding: encoding))) } catch {
+    do {
+      let packet = try G80.serial(value, encoding: encoding)
+      // The number as the packet carries it: 32 bytes at most, zero-padded.
+      var field = Data(packet.suffix(32))
+      while field.last == 0 { field.removeLast() }
+      return prepare(.writeSerial(value, packet: packet, sent: encoding.decode(field)))
+    } catch {
       problem(error)
       return nil
     }
@@ -841,8 +883,12 @@ extension Parameters {
   }
 
   private func stop(send: Bool) {
-    if send { repeating = false } else {
+    if send {
+      repeating = false
+      timedOperation = nil
+    } else {
       monitoring = false
+      monitorOperation = nil
       live = ""
     }
     if !timing {
@@ -855,18 +901,26 @@ extension Parameters {
   /// accepted for the loop's printer.
   private func start(_ operation: PrinterOperation, send: Bool) {
     guard !stopping, case .g80(let command) = operation.command else { return }
+    guard operation.session == dispatch.session, operation.dispatcher == dispatch.identity, !dispatch.closing else {
+      problem(OperationRefused.windowClosed)
+      return
+    }
     if let running = timerOperation, running.destination != operation.destination || running.key != operation.key {
       problem(OperationRefused.destinationChanged)
       return
     }
     if send {
-      guard !repeating, case .timedSend(let bytes, let every) = command else { return }
-      timedBytes = bytes
+      guard !repeating, case .timedSend(_, let every) = command else { return }
+      // The timed send keeps its own operation: each tick checks it, even when it joins a
+      // monitor accepted later.
+      timedOperation = operation
+      timedSends = 0
       sendEvery = every
       nextSend = .now + every
       repeating = true
     } else {
-      guard !monitoring else { return }
+      guard !monitoring, case .monitor = command else { return }
+      monitorOperation = operation
       monitoring = true
       live = ""
       nextTick = .now + .seconds(1)
@@ -887,6 +941,8 @@ extension Parameters {
       if let lease { gate.end(lease) }
       timerDevice = nil
       timerOperation = nil
+      monitorOperation = nil
+      timedOperation = nil
       timer = nil
       stopping = false
       monitoring = false
@@ -900,14 +956,24 @@ extension Parameters {
       printer = link
       while timing {
         try Task.checkCancellation()
-        if monitoring && nextTick <= .now {
+        if monitoring && nextTick <= .now, let monitor = monitorOperation {
+          try await dispatch.admit(monitor)
           let current = try await link.tick()
-          if monitoring, self.current(operation) { live = current.label }
+          if monitoring, self.current(monitor) { live = current.label }
           if self.current(operation) { lights[kind] = true }
           nextTick = .now + .seconds(1)
         }
-        if repeating && nextSend <= .now {
-          try await link.timedSend(timedBytes)
+        if repeating && nextSend <= .now, let timed = timedOperation, case .g80(.timedSend(let bytes, _)) = timed.command {
+          do { try await dispatch.admit(timed) } catch let refused as OperationRefused {
+            // This timed send is stale (another window session, another printer): it stops;
+            // a monitor sharing the loop goes on under its own operation.
+            repeating = false
+            timedOperation = nil
+            stoppedRepeating(refused)
+            continue
+          }
+          try await link.timedSend(bytes)
+          timedSends += 1
           if self.current(operation) { lights[kind] = true }
           nextSend = .now + sendEvery
         }
@@ -917,10 +983,19 @@ extension Parameters {
     } catch {
       if !Task.isCancelled {
         if !(error is GateBusyError) && !(error is OperationRefused) && current(operation) { lights[kind] = false }
-        problem(error)
+        if repeating && timedSends > 0 { stoppedRepeating(error) } else { problem(error) }
       }
     }
     await printer?.stop()
+  }
+
+  /// The timed send stopped after some sends: say how many, never “nothing was sent”.
+  private func stoppedRepeating(_ error: Error) {
+    guard timedSends > 0 else { return problem(error) }
+    if error as? OperationRefused == .windowClosed { return }
+    let reason = error is OperationRefused ? POSAppModel.reason(error) : explanation(error)
+    alert = String(format: L("Timed send stopped. Sends completed: %lld."), Int64(timedSends)) + " " + reason
+    connection.log.append(.error, Data(), note: alert)
   }
 
   /// Stop both timers, for example when their USB printer is unplugged.

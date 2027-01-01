@@ -13,6 +13,14 @@ public struct IPv4Interface: Hashable, Identifiable, Sendable {
     /// Unique name and address for interface selection.
     public var id: String { name + "/" + address }
 
+    /// An interface record (tests and previews).
+    public init(name: String, address: String, mask: String, broadcast: String?) {
+        self.name = name
+        self.address = address
+        self.mask = mask
+        self.broadcast = broadcast
+    }
+
     /// List active IPv4 addresses without contacting any hosts.
     public static func local() throws -> [IPv4Interface] {
         var start: UnsafeMutablePointer<ifaddrs>?

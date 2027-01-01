@@ -29,6 +29,8 @@ import SwiftUI
             state = "Monitoring is already running"
             return
         }
+        // A valid address is polled in its canonical form.
+        let host = IPv4Octets(host)?.description ?? host
         // The host and port are fixed now; every reconnect is checked by the dispatch.
         let operation: PrinterOperation
         do {
@@ -49,7 +51,9 @@ import SwiftUI
         task = Task { [weak self] in
             await previous?.value
             if !Task.isCancelled {
-                await NetMonitor.run(host: host, connectTimeout: .seconds(timeout), factory: factory, log: log) { event in
+                // A refused poll (window closed, operation stale) ends the loop: nothing more is sent.
+                await NetMonitor.run(host: host, connectTimeout: .seconds(timeout), factory: factory, log: log,
+                                     ends: { $0 is OperationRefused }) { event in
                     await MainActor.run { self?.handle(event, run: run) }
                 }
             }

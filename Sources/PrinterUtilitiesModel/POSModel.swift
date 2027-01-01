@@ -65,6 +65,8 @@ public enum POSSheet: Identifiable, Hashable {
     public let netMonitor: NetMonitorModel
     /// Ping's echo loop.
     public let ping: PingModel
+    /// Auto Set IP's search and choice.
+    public private(set) lazy var autoIP = AutoIPModel(pos: self)
     /// The sheet a launch flag opened, until it first appears: it shows its screen and
     /// starts no network or printer I/O by itself.
     private var launchSheet: POSSheet?
@@ -97,7 +99,8 @@ public enum POSSheet: Identifiable, Hashable {
     private func settingsChanged(_ old: POSSettings) {
         guard settings != old else { return }
         settingsCommitted(settings)
-        if netMonitor.running, settings.effectiveMonitorIP != netMonitor.host {
+        let monitorIP = IPv4Octets(settings.effectiveMonitorIP)?.description ?? settings.effectiveMonitorIP
+        if netMonitor.running, monitorIP != netMonitor.host {
             netMonitor.stop(reason: "The monitor IP changed. Monitoring stopped.")
         }
         do { try settings.save(to: settingsURL) } catch { lastError = error.localizedDescription }
@@ -136,7 +139,7 @@ public enum POSSheet: Identifiable, Hashable {
     // MARK: Devices
 
     public func refreshLocalIP() {
-        localAddresses = LANTools.localAddresses()
+        localAddresses = dispatch.interfaces()
         if !localAddresses.contains(where: { $0.address == localIP }) { localIP = localAddresses.first?.address ?? "" }
     }
 
@@ -159,9 +162,14 @@ public enum POSSheet: Identifiable, Hashable {
     }
 
     /// Build the bytes now and accept them; build errors are reported and nothing is accepted.
-    public func prepare(detail: String? = nil, success: String? = nil, effect: POSEffect = .none,
+    /// `sensitive` keeps the bytes out of the traffic log (a password or key).
+    public func prepare(detail: String? = nil, success: String? = nil, effect: POSEffect = .none, sensitive: Bool = false,
                         _ build: () throws -> [POSStep]) -> PrinterOperation? {
-        do { return prepare(try build(), detail: detail, success: success, effect: effect) } catch {
+        do {
+            let steps = try build()
+            return accept(.pos(POSPayload(steps: steps, success: success, effect: effect)), detail: detail, sensitive: sensitive,
+                          route: dispatch.posRoute)
+        } catch {
             report(error)
             return nil
         }
@@ -238,6 +246,7 @@ public enum POSSheet: Identifiable, Hashable {
 
     public func report(_ error: Error) {
         if error as? OperationRefused == .windowClosed { return }
+        if let partial = error as? PartialSend, partial.reason as? OperationRefused == .windowClosed { return }
         let text = Self.message(for: error)
         status = text
         log.append(error is GateBusyError ? .info : .error, Data(), note: text)
@@ -245,11 +254,18 @@ public enum POSSheet: Identifiable, Hashable {
 
     public nonisolated static func message(for error: Error) -> String {
         if let error = error as? GateBusyError { return MainActor.assumeIsolated { GateText.refusal(error) } }
+        if let partial = error as? PartialSend {
+            return String(format: L("%lld of %lld steps sent, then it stopped. %@"), Int64(partial.sent), Int64(partial.total),
+                          reason(partial.reason))
+        }
         if let error = error as? OperationRefused {
             switch error {
             case .noPrinter: return L("Select a port first")
             case .destinationChanged, .windowClosed:
                 return L("The printer selection changed before this command was sent. Nothing was sent.")
+            case .interfaceGone: return L("The network interface chosen for this is gone. Nothing was sent.")
+            case .queueUnavailable:
+                return L("That print queue is not available, or macOS has no default printer. Choose a printer. Nothing was printed.")
             }
         }
         if error is POSLinkError { return L("The printer selection changed before this command was sent. Nothing was sent.") }
@@ -278,6 +294,15 @@ public enum POSSheet: Identifiable, Hashable {
             }
         }
         return error.localizedDescription
+    }
+
+    /// Why work stopped after part of it was sent: never “nothing was sent”.
+    public nonisolated static func reason(_ error: Error) -> String {
+        switch error {
+        case OperationRefused.destinationChanged, OperationRefused.windowClosed, is POSLinkError:
+            return L("The printer selection changed or the window closed.")
+        default: return message(for: error)
+        }
     }
 
     // MARK: Main window actions
@@ -342,7 +367,7 @@ public enum POSSheet: Identifiable, Hashable {
             }
             defer { gate.end(lease) }
             // Each tick waits in the link's queue, so it never lands inside another window's send.
-            let (_, error) = await AutoSend.run(cycleMilliseconds: cycle, payload: payload, send: { _ in
+            let (totals, error) = await AutoSend.run(cycleMilliseconds: cycle, payload: payload, send: { _ in
                 _ = try await dispatch.sendPOS(operation)
             }, progress: { progress in
                 await MainActor.run {
@@ -350,23 +375,33 @@ public enum POSSheet: Identifiable, Hashable {
                     self?.status = String(format: L("Sent: %lld, bytes: %lld"), Int64(progress.count), Int64(progress.bytes))
                 }
             })
-            self?.finishAutoSend(error: error)
+            self?.finishAutoSend(error: error, sends: totals.count)
         }
     }
 
-    private func finishAutoSend(error: Error?) {
+    /// AutoSend ended. The status says how many sends completed; a refusal after a send is
+    /// never reported as “nothing was sent”.
+    private func finishAutoSend(error: Error?, sends: Int = 0) {
         autoSending = false
         autoSendDevice = nil
         autoSendTask = nil
+        let completed = String(format: L("AutoSend stopped. Sends completed: %lld."), Int64(sends))
         if let reason = autoSendStopReason {
-            status = reason
+            status = sends > 0 ? reason + " " + completed : reason
         } else if let error {
-            report(error)
+            if sends > 0 {
+                if error as? OperationRefused != .windowClosed { status = completed + " " + Self.reason(error) }
+            } else {
+                report(error)
+            }
         } else {
-            status = L("Automatic sending stopped")
+            status = sends > 0 ? completed : L("Automatic sending stopped")
         }
         autoSendStopReason = nil
     }
+
+    /// Signal AutoSend to stop, without waiting (the window closes).
+    func cancelAutoSend() { autoSendTask?.cancel() }
 
     /// Stop AutoSend and wait until its last tick finished, for example when its USB printer
     /// is unplugged or the window closes. `reason` replaces the usual status line.
@@ -397,22 +432,85 @@ public enum POSSheet: Identifiable, Hashable {
         return prepare(detail: detail(net)) { [POSStep(try build(net))] }
     }
 
-    /// CMD Set: the Wi-Fi command typed now. The confirmation hides credentials.
+    /// CMD Set: the Wi-Fi command typed now. A free-form command may hold a password: its
+    /// bytes stay out of the traffic log and the confirmation hides its arguments, unless it
+    /// is a format known to carry none.
     public func prepareWiFiCommand() -> PrinterOperation? {
         let net = settings.net
         let encoding = self.encoding
-        return prepare(detail: Self.redacted(wifiCommand: net.command)) { [POSStep(try net.commandSetCommand(encoding: encoding))] }
+        let redacted = Self.redacted(wifiCommand: net.command)
+        return prepare(detail: redacted, sensitive: redacted != net.command) {
+            [POSStep(try net.commandSetCommand(encoding: encoding))]
+        }
     }
 
-    /// A Wi-Fi module command with its credentials hidden: the key of `AT+LAP=ssid,key,…`,
-    /// and every argument of a command whose name mentions a key or password.
+    /// Wi-Fi Set: SSID, key and key type. The key is hidden in the confirmation and the log.
+    public func prepareWiFi() -> PrinterOperation? {
+        let net = settings.net
+        let encoding = self.encoding
+        return prepare(detail: Self.wifiDetail(net), sensitive: true) { [POSStep(try net.wifiCommand(encoding: encoding))] }
+    }
+
+    /// Set All: addresses and Wi-Fi in one write. The key is hidden in the confirmation and the log.
+    public func prepareSetAll() -> PrinterOperation? {
+        let net = settings.net
+        let encoding = self.encoding
+        let detail = Self.addressDetail(net) + "\n" + Self.wifiDetail(net)
+        return prepare(detail: detail, sensitive: true) { [POSStep(try net.setAllCommand(encoding: encoding))] }
+    }
+
+    /// The addresses Net Settings sends, in their canonical form.
+    public nonisolated static func addressDetail(_ net: NetSettings) -> String {
+        [(L("IP Address"), net.ip), (L("Subnet Mask"), net.mask), (L("Gateway"), net.gateway)].map { name, value in
+            String(format: L("%@: %@"), name, IPv4Octets(value)?.description ?? value)
+        }.joined(separator: "\n")
+    }
+
+    private nonisolated static func wifiDetail(_ net: NetSettings) -> String {
+        let type = POSOptions.wifiKeyTypes.indices.contains(net.keyType) ? POSOptions.wifiKeyTypes[net.keyType] : String(net.keyType)
+        return ["SSID: " + net.ssid, String(format: L("%@: %@"), L("Wi-Fi Key"), G80Command.redacted),
+                String(format: L("%@: %@"), L("Key Type"), type)].joined(separator: "\n")
+    }
+
+    /// Bluetooth Set: the name as sent; the PIN and a user command hidden in the confirmation
+    /// and kept out of the traffic log.
+    public func prepareBluetooth(_ bluetooth: BluetoothSettings) -> PrinterOperation? {
+        let encoding = self.encoding
+        var lines: [String] = []
+        if bluetooth.setName { lines.append(String(format: L("%@: %@"), L("Name"), bluetooth.name)) }
+        if bluetooth.setPin { lines.append(String(format: L("%@: %@"), L("PIN"), G80Command.redacted)) }
+        if bluetooth.sendUserCommand { lines.append(String(format: L("%@: %@"), L("User Command"), G80Command.redacted)) }
+        return prepare(detail: lines.isEmpty ? nil : lines.joined(separator: "\n"), success: L("Set successful!"),
+                       sensitive: bluetooth.setPin || bluetooth.sendUserCommand) {
+            [POSStep(try bluetooth.command(encoding: encoding))]
+        }
+    }
+
+    /// Queuing ticket Set: every value stored, as the bytes carry it.
+    public func prepareQueuing(_ ticket: QueuingTicket, calendar: Calendar = Calendar(identifier: .gregorian)) -> PrinterOperation? {
+        let encoding = self.encoding
+        let day = calendar.dateComponents([.year, .month, .day], from: ticket.date)
+        let date = String(format: "%04d-%02d-%02d", day.year ?? 2000, day.month ?? 1, day.day ?? 1)
+        let detail = [(L("Initial Value"), String(ticket.initialValue)), (L("Date"), date), (L("Copies"), String(ticket.copies)),
+                      (L("Text"), ticket.text)].map { String(format: L("%@: %@"), $0.0, $0.1) }.joined(separator: "\n")
+        return prepare(detail: detail, success: L("Set successful!")) {
+            [POSStep(try ticket.setCommand(encoding: encoding, calendar: calendar))]
+        }
+    }
+
+    /// A Wi-Fi module command as a confirmation shows it. Every argument is hidden unless the
+    /// command is a format known to carry no secret: a command or query without arguments,
+    /// `AT+SIP=…` (the module's IP) and `AT+LAP=ssid,key,gateway`, whose key alone is hidden.
     public nonisolated static func redacted(wifiCommand command: String) -> String {
         guard let equals = command.firstIndex(of: "=") else { return command }
-        let name = command[..<equals].uppercased()
+        let name = command[..<equals].trimmingCharacters(in: .whitespaces).uppercased()
         var arguments = command[command.index(after: equals)...].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-        if name.hasSuffix("LAP"), arguments.count > 1 {
-            arguments[1] = G80Command.redacted
-        } else if ["KEY", "PSK", "PASS", "PWD"].contains(where: name.contains) {
+        switch name {
+        case "AT+SIP":
+            break
+        case "AT+LAP" where arguments.count > 1:
+            arguments = arguments.indices.map { $0 == 1 ? G80Command.redacted : arguments[$0] }
+        default:
             arguments = arguments.map { _ in G80Command.redacted }
         }
         return String(command[...equals]) + arguments.joined(separator: ",")
@@ -438,7 +536,8 @@ public enum POSSheet: Identifiable, Hashable {
         return { [dispatch] address in
             switch (port, address) {
             case (.net, .network(let host)):
-                return IPv4Octets(host) == nil ? nil : .tcp(host: host, port: NetMonitor.port, connectTimeout: timeout)
+                guard let ip = IPv4Octets(host) else { return nil }
+                return .tcp(host: ip.description, port: NetMonitor.port, connectTimeout: timeout)
             case (.usb, .usb), (.com, .serial): return dispatch.posRoute(address)
             default: return nil
             }
@@ -507,17 +606,30 @@ public enum POSSheet: Identifiable, Hashable {
         await run(operation)
     }
 
-    /// Fix Auto Set IP's Save now: the device selected in its table is the destination, and
-    /// the values typed are what it sends. Nil, with the reason in the status line, when a
-    /// value is invalid.
+    /// The local interface chosen in Local IP, captured when work is accepted. Nil when none
+    /// is chosen (the system picks); throws when one is chosen but no longer present.
+    public func chosenInterface() throws -> IPv4Interface? {
+        guard !localIP.isEmpty else { return nil }
+        guard let interface = localAddresses.first(where: { $0.address == localIP }),
+              dispatch.interfaces().contains(interface) else {
+            throw OperationRefused.interfaceGone
+        }
+        return interface
+    }
+
+    /// Fix Auto Set IP's Save now: the device selected in its table is the destination, the
+    /// values typed are what it sends, and the local interface chosen now is where it leaves.
+    /// Nil, with the reason in the status line, when a value is invalid or the interface is gone.
     public func prepareAutoIPSave(device: AutoIPDevice, ip: String, mask: String, gateway: String,
                                   dhcp: Bool) -> PrinterOperation? {
         do {
             let (ip, mask, gateway) = (try IPv4Octets.parse(ip), try IPv4Octets.parse(mask), try IPv4Octets.parse(gateway))
+            let interface = try chosenInterface()
             let packet = AutoIP.savePacket(mac: device.mac, ip: ip, mask: mask, gateway: gateway, dhcp: dhcp)
             let addresses = [ip, mask, gateway].map(\.description).joined(separator: " · ")
             return try dispatch.acceptExplicit(
-                .autoIPSave(packet), owner: .pos, destination: .datagram(host: "255.255.255.255", port: AutoIP.port),
+                .autoIPSave(packet), owner: .pos,
+                destination: .datagram(host: "255.255.255.255", port: AutoIP.port, interface: interface),
                 name: String(format: L("%@ · %@"), device.macText, device.ip.description),
                 detail: dhcp ? "DHCP · " + addresses : addresses)
         } catch {
@@ -527,34 +639,33 @@ public enum POSSheet: Identifiable, Hashable {
     }
 
     /// Send a Save fixed earlier, as the original did: a UDP broadcast to port 9000 that only
-    /// the device with that MAC applies.
+    /// the device with that MAC applies, from the interface captured with it.
     public func autoIPSave(_ operation: PrinterOperation) async {
-        let interface = localAddresses.first { $0.address == localIP }
-        await autoIPSave(operation, exchange: AutoIP.udpExchange(interface: interface))
-    }
-
-    /// ``autoIPSave(_:)`` over `exchange`.
-    public func autoIPSave(_ operation: PrinterOperation, exchange: DatagramExchange) async {
         do {
-            try await dispatch.sendDatagram(operation, exchange: exchange)
+            try await dispatch.sendDatagram(operation)
             status = L("Set successful!")
         } catch { report(error) }
     }
 
-    /// Auto Set IP's Test Print: one write to the address typed in the sheet, accepted now
-    /// and queued behind every other POS send so it never lands inside a multi-step transfer.
-    public func autoIPTestPrint(ip: String, chinese: Bool) async {
-        let operation: PrinterOperation
+    /// Fix Auto Set IP's Test Print now: one write to the address typed in the sheet now,
+    /// queued behind every other POS send so it never lands inside a multi-step transfer.
+    public func prepareAutoIPTestPrint(ip: String, chinese: Bool) -> PrinterOperation? {
         do {
-            _ = try IPv4Octets.parse(ip)
-            operation = try dispatch.acceptExplicit(
+            let address = try IPv4Octets.parse(ip).description
+            return try dispatch.acceptExplicit(
                 .pos(POSPayload(steps: [POSStep(AutoIP.testPrintText(chinese: chinese))], success: L("Sent"), effect: .none)),
-                owner: .pos, destination: .tcp(host: ip, port: LANTools.printPort, connectTimeout: .seconds(settings.connectTimeout)),
-                name: ip, detail: nil)
+                owner: .pos,
+                destination: .tcp(host: address, port: LANTools.printPort, connectTimeout: .seconds(settings.connectTimeout)),
+                name: address, detail: nil)
         } catch {
             report(error)
-            return
+            return nil
         }
+    }
+
+    /// Accept and run a Test Print for `ip`.
+    public func autoIPTestPrint(ip: String, chinese: Bool) async {
+        guard let operation = prepareAutoIPTestPrint(ip: ip, chinese: chinese) else { return }
         await run(operation)
     }
 
@@ -564,6 +675,30 @@ public enum POSSheet: Identifiable, Hashable {
         let ok = await dispatch.connectTest(host: settings.printerIP, timeout: .seconds(settings.connectTimeout))
         status = ok ? L("Connection successful") : L("Connection failed")
     }
+
+    // MARK: Driver Print
+
+    /// Driver Print: the queue chosen at the click (or the system default, resolved then) gets
+    /// the test page. Refused when no queue is chosen and no default is set, when the queue is
+    /// not installed, or when the window closed meanwhile; never another queue.
+    public func driverPrint() async {
+        let chosen = settings.driverQueue
+        let session = dispatch.session
+        pendingWork += 1
+        defer { pendingWork -= 1 }
+        do {
+            var queue = chosen
+            if queue.isEmpty { queue = await dispatch.spooler.defaultQueue() ?? "" }
+            guard !queue.isEmpty else { throw OperationRefused.queueUnavailable }
+            let operation = try dispatch.acceptExplicit(
+                .driverPrint(text: DriverTest.text, title: DriverTest.directTitle), owner: .pos,
+                destination: .spooler(queue: queue), name: queue, detail: nil, since: session)
+            status = try await dispatch.printDriver(operation)
+        } catch { report(error) }
+    }
+
+    /// The installed print queues, for the Driver Print picker.
+    public func driverQueues() async -> [String] { (try? await dispatch.spooler.queues()) ?? [] }
 
     // MARK: Files
 

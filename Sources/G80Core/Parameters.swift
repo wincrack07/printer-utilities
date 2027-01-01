@@ -155,6 +155,11 @@ public struct CutBeep: Equatable, Sendable {
     return data + Data([Self.wire(duration), Self.wire(count)])
   }
   private static func wire(_ value: Int) -> UInt8 { value < 0 ? 0 : UInt8(min(max(value, 1), 10)) }
+  /// What ``packet()`` writes: the enable flag when selected, then duration and count as the
+  /// printer receives them (an unselected value as 0, others clamped to 1…10).
+  public var written: (enabled: Int?, duration: Int, count: Int) {
+    (enabled >= 0 ? enabled : nil, Int(Self.wire(duration)), Int(Self.wire(count)))
+  }
   /// The vendor profile stores picker indices 0…9 for values 1…10.
   static func index(_ value: Int) -> Int { value < 0 ? -1 : min(max(value, 1), 10) - 1 }
   static func value(_ index: Int) -> Int { index < 0 ? -1 : index + 1 }

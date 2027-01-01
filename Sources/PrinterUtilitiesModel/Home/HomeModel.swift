@@ -227,7 +227,9 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
       guard idle else { throw Model.Busy() }
       let key = app.dispatch.currentKey
       let follow: String?
-      if case .address(let ip, _, _) = request, key.kind == .tcp { follow = ip } else { follow = nil }
+      if case .address(let ip, _, _) = request, key.kind == .tcp { follow = IPv4Octets(ip)?.description ?? ip } else {
+        follow = nil
+      }
       switch family {
       case .g80:
         let command = try HomeCommands.g80(request, readings: current)
@@ -339,6 +341,7 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
     checking = true
     defer { checking = false }
     status = nil
+    // connectTest routes the address in its canonical form.
     let ok = await app.dispatch.connectTest(host: printer.name, timeout: .seconds(app.pos.settings.connectTimeout))
     guard app.dispatch.currentKey == printer.key else { return }
     status = ok ? .success(String(format: L("A printer answers at %@."), printer.name))
@@ -354,8 +357,9 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
     defer { searching = false }
     found = []
     status = nil
-    let interface = app.pos.localAddresses.first { $0.address == app.pos.localIP }
     do {
+      // The interface chosen now; refused when it is chosen but gone, never unbound instead.
+      let interface = try app.pos.chosenInterface()
       found = try await AutoIP.search(exchange: datagrams(interface))
       if found.isEmpty { status = .failure(L("No printer answered. Check that it is on and on this network.")) }
     } catch {

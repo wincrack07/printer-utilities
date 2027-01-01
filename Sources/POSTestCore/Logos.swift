@@ -7,11 +7,15 @@ public struct POSStep: Equatable, Sendable {
     public var data: Data
     /// Pause after the write.
     public var pause: Duration
+    /// The next step completes the command this one starts (one protocol frame): once this
+    /// step is written, the link writes the next one too, without stopping between them.
+    public var continues: Bool
 
     /// A write and its trailing pause.
-    public init(_ data: Data, pause: Duration = .zero) {
+    public init(_ data: Data, pause: Duration = .zero, continues: Bool = false) {
         self.data = data
         self.pause = pause
+        self.continues = continues
     }
 }
 
@@ -121,10 +125,12 @@ public enum POSLogo {
     public static func fsqMultiDownload(_ images: [MonoBitmap]) throws -> [POSStep] {
         guard !images.isEmpty else { throw POSError.noPictures }
         guard images.count <= 255 else { throw POSError.outOfRange(field: "Logos", value: images.count, range: 1...255) }
-        var steps = [POSStep(Data([0x1C, 0x71, UInt8(images.count)]))]
-        for image in images {
+        // One frame: after `1C 71 n` the printer waits for n images, so every step but the
+        // last continues the command.
+        var steps = [POSStep(Data([0x1C, 0x71, UInt8(images.count)]), continues: true)]
+        for (index, image) in images.enumerated() {
             try ensureNonEmpty(image)
-            steps.append(POSStep(try sizeAndColumns(image), pause: .milliseconds(200)))
+            steps.append(POSStep(try sizeAndColumns(image), pause: .milliseconds(200), continues: index < images.count - 1))
         }
         return steps
     }

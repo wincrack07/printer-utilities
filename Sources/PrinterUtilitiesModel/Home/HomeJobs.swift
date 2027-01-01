@@ -375,7 +375,12 @@ public enum HomeCommands {
       // G076–G078: CutBeep.packet with the duration and count as read.
       guard var beep = readings?.cutBeep, beep.duration >= 0, beep.count >= 0 else { throw HomeProblem.readFirst }
       beep.enabled = on ? 1 : 0
-      return .labeled([try beep.packet()], detail: HomeText.switchDetail(.cutBeep, on: on))
+      // The packet also carries the duration and count: shown as the printer receives them.
+      let written = beep.written
+      let detail = HomeText.switchDetail(.cutBeep, on: on) + "\n"
+        + [String(format: L("%@: %@"), L("Duration"), String(written.duration)),
+           String(format: L("%@: %@"), L("Beep count"), String(written.count))].joined(separator: " · ")
+      return .labeled([try beep.packet()], detail: detail)
     case .characterSet(let set):
       // G079: Parameter.page.setting(index) = CodePage.setting.
       guard let index = CodePage.all.firstIndex(where: { $0.id == set.codePage }) else { throw HomeProblem.notOffered }
@@ -405,12 +410,18 @@ public enum HomeCommands {
     switch request {
     case .address(let ip, let mask, let gateway):
       // Row 131: NetSettings.setAddressCommand.
-      for text in [ip, mask, gateway] where IPv4Octets(text) == nil { throw HomeProblem.invalidAddress(text) }
+      var canonical: [String] = []
+      for text in [ip, mask, gateway] {
+        guard let address = IPv4Octets(text) else { throw HomeProblem.invalidAddress(text) }
+        canonical.append(address.description)
+      }
       var net = NetSettings()
-      net.ip = ip
-      net.mask = mask
-      net.gateway = gateway
-      return ([POSStep(try net.setAddressCommand())], HomeText.addressDetail(ip: ip, mask: mask, gateway: gateway))
+      net.ip = canonical[0]
+      net.mask = canonical[1]
+      net.gateway = canonical[2]
+      // The summary shows the addresses as the bytes carry them.
+      return ([POSStep(try net.setAddressCommand())],
+              HomeText.addressDetail(ip: canonical[0], mask: canonical[1], gateway: canonical[2]))
     case .dhcp(let on):
       // Rows 14, 15: POSCommand.dhcp(enabled:), with the fallback it always carries.
       let data = POSCommand.dhcp(enabled: on)

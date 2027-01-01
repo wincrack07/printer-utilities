@@ -65,7 +65,9 @@ final class DestinationTests: XCTestCase {
         app.pos.settings.printerIP = "10.0.0.2"
         _ = await eventually { !app.pos.autoSending }
         XCTAssertFalse(app.pos.autoSending)
-        XCTAssertEqual(app.pos.status, stale)
+        // It stopped after sending: it says how many went, never that nothing was sent.
+        XCTAssertTrue(app.pos.status.hasPrefix("AutoSend stopped. Sends completed: "), app.pos.status)
+        XCTAssertFalse(app.pos.status.contains("Nothing was sent"), app.pos.status)
         XCTAssertTrue(wire.writes.allSatisfy { $0.hasPrefix("net 10.0.0.1:9100") }, "\(wire.writes)")
     }
 
@@ -141,7 +143,7 @@ final class DestinationTests: XCTestCase {
         app.detect.apply([printerB])
         _ = await eventually { !app.pos.autoSending }
         XCTAssertFalse(app.pos.autoSending)
-        XCTAssertEqual(app.pos.status, "POS-80 A was unplugged")
+        XCTAssertTrue(app.pos.status.hasPrefix("POS-80 A was unplugged AutoSend stopped. Sends completed: "), app.pos.status)
         XCTAssertEqual(app.status, "POS-80 A was unplugged")
         XCTAssertTrue(wire.writes.allSatisfy { $0.hasPrefix("usb 01100000/0#11") }, "\(wire.writes)")
         let pinned = POSTarget.usb(locationID: printerA.locationID, interfaceNumber: 0, sessionID: printerA.sessionID)

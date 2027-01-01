@@ -18,8 +18,12 @@ public struct AppEnvironment {
   public var usbDiscover: @Sendable () async throws -> [USBPrinter] = { try await USBPrinterTransport.discover() }
   /// One ICMP echo, for Ping.
   public var pinger: LANTools.Pinger = LANTools.icmpPinger
-  /// UDP for Home's Find (Auto Set IP's search), bound to a local interface.
+  /// UDP for Find, Auto Set IP's search and Save, bound to a local interface.
   public var datagrams: @Sendable (IPv4Interface?) -> DatagramExchange = { AutoIP.udpExchange(interface: $0) }
+  /// The local IPv4 interfaces present now (reads only).
+  public var interfaces: @Sendable () -> [IPv4Interface] = { LANTools.localAddresses() }
+  /// macOS's print queues, for Driver Print.
+  public var spooler: DriverSpooler = .system
   /// Where Home remembers each printer's command set.
   public var defaults: UserDefaults = .standard
 
@@ -51,6 +55,11 @@ public struct AppEnvironment {
   @Published public private(set) var consoleLease: GateLease?
   /// The USB printer the console resolved and pinned when it connected.
   @Published public private(set) var consoleDevice: USBPrinter?
+  /// The printer the console connected to, as confirmations name it. A connected console
+  /// stays on it whatever the bar selects later.
+  @Published public private(set) var consolePrinter: String?
+  /// The bar's printer when the console connected.
+  private var consoleKey: DestinationKey?
   /// USB discovery. The transport factories go to ``dispatch`` only.
   private let usbSnapshots: @Sendable () -> AsyncStream<[USBPrinter]>
   private let usbDiscover: @Sendable () async throws -> [USBPrinter]
@@ -89,6 +98,10 @@ public struct AppEnvironment {
     connection = PrinterConnection(log: log)
     dispatch = PrinterDispatch(gate: gate, log: log, posFactory: environment.posTransports,
                                deviceFactory: environment.deviceTransports)
+    dispatch.datagrams = environment.datagrams
+    let interfaces = environment.interfaces
+    dispatch.interfaces = { interfaces() }
+    dispatch.spooler = environment.spooler
     pos = POSAppModel(log: log, dispatch: dispatch, settingsURL: settingsURL, launchSheet: launchSheet,
                       pinger: environment.pinger)
     g80 = Model(connection: connection, dispatch: dispatch)
@@ -145,6 +158,8 @@ public struct AppEnvironment {
       gate.end(lease)
       consoleLease = nil
       consoleDevice = nil
+      consolePrinter = nil
+      consoleKey = nil
     }.store(in: &bag)
   }
 
@@ -256,11 +271,18 @@ public struct AppEnvironment {
   }
 
   /// Synchronously: refuse new requests to the printer, drop every request waiting for the
-  /// gate, and refuse every operation already accepted, by any tool and wherever it waits
-  /// (including POS admin commands in the link's queue), so none of them is sent during teardown.
+  /// gate, refuse every operation already accepted, by any tool and wherever it waits
+  /// (including POS admin commands in the link's queue), and signal every long-lived
+  /// operation to stop (AutoSend, G80's timers and action, Net Monitor, Ping) before any of
+  /// them is awaited, so none of them sends during teardown.
   private func beginClosing() {
     gate.close()
     dispatch.beginClosing()
+    pos.cancelAutoSend()
+    g80.stopTimers()
+    g80.cancel()
+    pos.netMonitor.stop()
+    pos.ping.stop()
   }
 
   /// Wait until every window open and close step requested so far has run.
@@ -513,6 +535,8 @@ public struct AppEnvironment {
       }
       consoleLease = lease
       if case .usb(let printer) = operation.destination { consoleDevice = printer } else { consoleDevice = nil }
+      consolePrinter = operation.destinationName
+      consoleKey = operation.key
       do { try await dispatch.connectConsole(operation, on: connection) } catch {
         status = POSAppModel.message(for: error)
       }
@@ -520,6 +544,8 @@ public struct AppEnvironment {
         gate.end(lease)
         consoleLease = nil
         consoleDevice = nil
+        consolePrinter = nil
+        consoleKey = nil
       }
     } catch let error as GateBusyError {
       status = GateText.refusal(error)
@@ -528,9 +554,16 @@ public struct AppEnvironment {
     }
   }
 
+  /// Whether the console is connected to another printer than the one the bar selects now.
+  /// It keeps writing to the printer it connected to; the bar shows which.
+  public var consoleElsewhere: Bool {
+    consolePrinter != nil && consoleKey != nil && consoleKey != dispatch.currentKey
+  }
+
   /// Fix a console send when its confirmation opens: the bytes and the connection open now.
+  /// The confirmation names the printer the console connected to.
   public func prepareConsoleSend(_ data: Data) -> PrinterOperation? {
-    do { return try dispatch.acceptConsoleWrite(data, endpoint: connection.transport?.endpoint.displayName) } catch {
+    do { return try dispatch.acceptConsoleWrite(data, endpoint: consolePrinter ?? connection.transport?.endpoint.displayName) } catch {
       status = POSAppModel.message(for: error)
       return nil
     }
@@ -553,6 +586,8 @@ public struct AppEnvironment {
     if let lease = consoleLease { gate.end(lease) }
     consoleLease = nil
     consoleDevice = nil
+    consolePrinter = nil
+    consoleKey = nil
   }
 
   /// The console button: connect when idle, otherwise disconnect.

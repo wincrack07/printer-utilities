@@ -47,6 +47,11 @@ struct SharedConnectionBar: View {
         Text(verbatim: app.status).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
       }
       if console {
+        if app.consoleElsewhere, let printer = app.consolePrinter {
+          // The console stays on the printer it connected to.
+          Label(String(format: L("Console: %@"), printer), systemImage: "terminal")
+            .foregroundStyle(.orange).lineLimit(1)
+        }
         Button(app.consoleLease == nil ? L("Connect console") : L("Disconnect console")) {
           Task { await app.toggleConsole() }
         }

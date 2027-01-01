@@ -56,8 +56,11 @@ public enum PrinterDestination: Equatable, Sendable {
   case hid(HIDPrinter)
   /// The hex console's connection with this ID.
   case console(connection: UInt64)
-  /// A UDP datagram (Auto Set IP's Save).
-  case datagram(host: String, port: UInt16)
+  /// A UDP datagram (Auto Set IP's Save), sent from the local interface chosen when it was
+  /// accepted (nil: the system's choice, when none was chosen).
+  case datagram(host: String, port: UInt16, interface: IPv4Interface?)
+  /// A macOS print queue (Driver Print), by name.
+  case spooler(queue: String)
 }
 
 // MARK: - What an operation does
@@ -70,6 +73,12 @@ public struct POSPayload: Sendable {
   public let success: String?
   /// What changes in the app once the printer received every byte.
   public let effect: POSEffect
+
+  public init(steps: [POSStep], success: String?, effect: POSEffect) {
+    self.steps = steps
+    self.success = success
+    self.effect = effect
+  }
 }
 
 /// A change the app makes only after the printer received an operation's bytes.
@@ -95,6 +104,8 @@ public enum PrinterCommand: Sendable {
   case netMonitor
   /// Auto Set IP's Save packet.
   case autoIPSave(Data)
+  /// Driver Print: text submitted to a print queue, with its job title.
+  case driverPrint(text: String, title: String)
 }
 
 /// What happens to a reply.
@@ -133,6 +144,8 @@ public struct PrinterOperation: Sendable, Identifiable, PrinterConfirmable {
   public let sensitive: Bool
   /// The window session it was accepted in.
   let session: UInt64
+  /// The dispatch that accepted it. Another dispatch refuses it, even with equal sessions.
+  let dispatcher: UInt64
   /// Every slot it depends on, with its value then.
   let accepted: [PrinterSlot: PrinterAddress]
 
@@ -147,7 +160,7 @@ public struct PrinterOperation: Sendable, Identifiable, PrinterConfirmable {
 
   fileprivate init(id: UInt64, owner: GateOwner, command: PrinterCommand, destination: PrinterDestination,
                    probes: [Interface: PrinterDestination], key: DestinationKey?, detail: String?, destinationName: String,
-                   sensitive: Bool, session: UInt64, accepted: [PrinterSlot: PrinterAddress]) {
+                   sensitive: Bool, session: UInt64, dispatcher: UInt64, accepted: [PrinterSlot: PrinterAddress]) {
     self.id = id
     self.owner = owner
     self.command = command
@@ -158,6 +171,7 @@ public struct PrinterOperation: Sendable, Identifiable, PrinterConfirmable {
     self.destinationName = destinationName
     self.sensitive = sensitive
     self.session = session
+    self.dispatcher = dispatcher
     self.accepted = accepted
   }
 }
@@ -170,6 +184,50 @@ public enum OperationRefused: Error, Equatable, Sendable {
   case windowClosed
   /// Nothing usable is selected.
   case noPrinter
+  /// The network interface chosen for it is gone.
+  case interfaceGone
+  /// The print queue it was accepted for is not installed now, or no default is set.
+  case queueUnavailable
+}
+
+/// Work that stopped after part of it reached the printer: `sent` of `total` steps were
+/// written, then `reason` stopped the rest. Never reported as “nothing was sent”, nor as
+/// success.
+public struct PartialSend: Error, Sendable {
+  /// Steps written.
+  public let sent: Int
+  /// Steps in the operation.
+  public let total: Int
+  /// Why it stopped.
+  public let reason: any Error
+
+  public init(sent: Int, total: Int, reason: any Error) {
+    self.sent = sent
+    self.total = total
+    self.reason = reason
+  }
+}
+
+/// macOS's print queues, for Driver Print. Tests substitute a fake: no job is submitted.
+public struct DriverSpooler: Sendable {
+  /// The installed queues.
+  public var queues: @Sendable () async throws -> [String]
+  /// The system default queue, nil when none is set.
+  public var defaultQueue: @Sendable () async -> String?
+  /// Submit text to a queue with a job title; returns the job receipt.
+  public var submit: @Sendable (_ text: String, _ queue: String, _ title: String) async throws -> String
+
+  public init(queues: @escaping @Sendable () async throws -> [String], defaultQueue: @escaping @Sendable () async -> String?,
+              submit: @escaping @Sendable (_ text: String, _ queue: String, _ title: String) async throws -> String) {
+    self.queues = queues
+    self.defaultQueue = defaultQueue
+    self.submit = submit
+  }
+
+  /// `lpstat` and `lp`.
+  public static let system = DriverSpooler(
+    queues: { try await SpoolerPrinting.queues() }, defaultQueue: { await DriverTest.defaultQueue() },
+    submit: { text, queue, title in try await SpoolerPrinting.text(text, queue: queue, title: title) })
 }
 
 // MARK: - The single dispatch
@@ -191,13 +249,26 @@ public enum OperationRefused: Error, Equatable, Sendable {
   var hidTransport: @Sendable (HIDPrinter) -> any PrinterTransport = { device in
     HIDTransport(device: device, reportID: 1, reportSize: device.outputSize)
   }
+  /// UDP for Auto Set IP's Save, from the interface the operation names.
+  var datagrams: @Sendable (IPv4Interface?) -> DatagramExchange = { AutoIP.udpExchange(interface: $0) }
+  /// The local interfaces present now, for the check of an Auto Set IP Save.
+  var interfaces: @MainActor () -> [IPv4Interface] = { LANTools.localAddresses() }
+  /// macOS's print queues, for Driver Print.
+  var spooler: DriverSpooler = .system
+  /// This dispatch's identity, recorded in every operation it accepts.
+  let identity: UInt64
+  private static var dispatchers: UInt64 = 0
   /// The window session: closing the window starts a new one, which refuses everything
   /// accepted before.
   public private(set) var session: UInt64 = 0
   /// True while the window closes.
   public private(set) var closing = false
   private var nextID: UInt64 = 0
-  private var consolePermit: (connection: UInt64, data: Data)?
+  /// The one console write allowed next: the transport it may go to and its bytes.
+  private var consolePermit: (transport: UInt64, data: Data)?
+  /// The console transport behind each connection the console opened.
+  private var consoleTransports: [UInt64: UInt64] = [:]
+  private var nextConsoleTransport: UInt64 = 0
   /// What each slot resolves to now. Set by ``AppModel``.
   var resolve: @MainActor (PrinterSlot) -> PrinterAddress? = { _ in nil }
   /// The name confirmations give a printer. Set by ``AppModel``.
@@ -213,6 +284,8 @@ public enum OperationRefused: Error, Equatable, Sendable {
     self.log = log
     self.posFactory = posFactory
     self.deviceFactory = deviceFactory
+    Self.dispatchers += 1
+    identity = Self.dispatchers
     posLink = POSLink(factory: posFactory, log: log)
     let link = posLink
     // Another owner's work closes the port POS keeps open between sends.
@@ -253,7 +326,7 @@ public enum OperationRefused: Error, Equatable, Sendable {
     nextID += 1
     return PrinterOperation(id: nextID, owner: owner, command: command, destination: destination, probes: probes, key: key,
                             detail: detail, destinationName: name, sensitive: sensitive, session: session,
-                            accepted: accepted)
+                            dispatcher: identity, accepted: accepted)
   }
 
   /// Accept work for the bar's printer, resolved now. `route` turns the printer into the
@@ -291,10 +364,14 @@ public enum OperationRefused: Error, Equatable, Sendable {
 
   /// Accept work for a destination that does not follow the bar (a typed address, the
   /// monitor IP, a bootloader). `accepted` names what it still depends on.
+  /// `since` is the window session the request started in (a click whose values were
+  /// resolved asynchronously); a close since then refuses it.
   func acceptExplicit(_ command: PrinterCommand, owner: GateOwner, destination: PrinterDestination, name: String,
-                      detail: String?, accepted: [PrinterSlot: PrinterAddress] = [:]) throws -> PrinterOperation {
-    guard !closing else { throw OperationRefused.windowClosed }
-    return make(command, owner: owner, destination: destination, key: nil, detail: detail, name: name, accepted: accepted)
+                      detail: String?, sensitive: Bool = false, accepted: [PrinterSlot: PrinterAddress] = [:],
+                      since: UInt64? = nil) throws -> PrinterOperation {
+    guard !closing, since.map({ $0 == session }) ?? true else { throw OperationRefused.windowClosed }
+    return make(command, owner: owner, destination: destination, key: nil, detail: detail, name: name,
+                sensitive: sensitive, accepted: accepted)
   }
 
   /// Accept one console write on the connection open now.
@@ -309,7 +386,9 @@ public enum OperationRefused: Error, Equatable, Sendable {
   func posRoute(_ address: PrinterAddress) -> PrinterDestination? {
     switch address {
     case .usb(let printer): return printer.hasAttachIdentity ? .usb(printer) : nil
-    case .network(let host): return IPv4Octets(host) == nil ? nil : .tcp(host: host, port: LANTools.printPort, connectTimeout: posConnectTimeout())
+    case .network(let host):
+      guard let ip = IPv4Octets(host) else { return nil }
+      return .tcp(host: ip.description, port: LANTools.printPort, connectTimeout: posConnectTimeout())
     case .serial(let path, let configuration): return .serial(path: path, configuration: configuration)
     default: return nil
     }
@@ -320,7 +399,9 @@ public enum OperationRefused: Error, Equatable, Sendable {
   func g80Route(_ address: PrinterAddress) -> PrinterDestination? {
     switch address {
     case .usb(let printer): return printer.hasAttachIdentity ? .usb(printer) : nil
-    case .network(let host): return (try? G80.ipv4(host)) == nil ? nil : .tcp(host: host, port: 9100, connectTimeout: .seconds(2))
+    case .network(let host):
+      guard (try? G80.ipv4(host)) != nil, let ip = IPv4Octets(host) else { return nil }
+      return .tcp(host: ip.description, port: 9100, connectTimeout: .seconds(2))
     case .serial(let path, let configuration):
       guard serialPresent(path) else { return nil }
       return .serial(path: path, configuration: SerialConfiguration(baud: configuration.baud, flow: configuration.flow,
@@ -336,7 +417,9 @@ public enum OperationRefused: Error, Equatable, Sendable {
     case .usb(let printer): return printer.hasAttachIdentity ? .usb(printer) : nil
     case .network(let host):
       let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
-      return host.isEmpty ? nil : .tcp(host: host, port: 9100, connectTimeout: nil)
+      // A valid address is routed in its canonical form; a host name as typed.
+      let canonical = IPv4Octets(host)?.description ?? host
+      return canonical.isEmpty ? nil : .tcp(host: canonical, port: 9100, connectTimeout: nil)
     case .serial(let path, let configuration):
       return .serial(path: path, configuration: SerialConfiguration(baud: configuration.baud, flow: configuration.flow,
                                                                     dtr: true, rts: true))
@@ -351,6 +434,7 @@ public enum OperationRefused: Error, Equatable, Sendable {
   /// accepted, or when any slot it depends on now resolves to something else.
   func admit(_ operation: PrinterOperation) async throws {
     try Task.checkCancellation()
+    guard operation.dispatcher == identity else { throw OperationRefused.destinationChanged }
     guard !closing, operation.session == session else { throw OperationRefused.windowClosed }
     for (slot, address) in operation.accepted {
       let live: PrinterAddress?
@@ -367,10 +451,11 @@ public enum OperationRefused: Error, Equatable, Sendable {
 
   // MARK: Writers
 
-  /// A transport for the operation's destination, or one of its probes. Every open runs
-  /// ``admit(_:)`` first, so a session that opens per transaction is checked each time, and
-  /// the underlying port is created only once the check passed.
-  func transport(for operation: PrinterOperation, at destination: PrinterDestination? = nil) throws -> any PrinterTransport {
+  /// A transport for the operation's destination, or one of its probes. Every open and every
+  /// write runs ``admit(_:)`` first, so a session that opens per transaction, writes several
+  /// packets or probes before it acts is checked at each boundary, and the underlying port is
+  /// created only once the check passed.
+  func transport(for operation: PrinterOperation, at destination: PrinterDestination? = nil) throws -> AdmittedTransport {
     try recipe(for: operation, at: destination).make()
   }
 
@@ -395,16 +480,25 @@ public enum OperationRefused: Error, Equatable, Sendable {
       make = { factory(.serial(path: path, configuration: configuration)) }
     default: throw OperationRefused.noPrinter
     }
-    var guardWrite: (@Sendable (Data) async throws -> Void)?
-    if case .consoleConnect = operation.command {
-      guardWrite = { [weak self] data in
-        guard let self, await self.takeConsolePermit(data) else { throw OperationRefused.destinationChanged }
-      }
-    }
-    return TransportRecipe(endpoint: Self.endpoint(target), build: make, admit: { [weak self] in
+    let admit: @Sendable () async throws -> Void = { [weak self] in
       guard let self else { throw OperationRefused.windowClosed }
       try await self.admit(operation)
-    }, guardWrite: guardWrite)
+    }
+    // Every write is checked: against the operation, or for the console's connection, against
+    // the permit ``writeConsole(_:on:)`` issues for exactly that transport and those bytes.
+    let guardWrite: @Sendable (Data) async throws -> Void
+    var token: UInt64?
+    if case .consoleConnect = operation.command {
+      nextConsoleTransport += 1
+      let id = nextConsoleTransport
+      token = id
+      guardWrite = { [weak self] data in
+        guard let self, await self.takeConsolePermit(data, transport: id) else { throw OperationRefused.destinationChanged }
+      }
+    } else {
+      guardWrite = { _ in try await admit() }
+    }
+    return TransportRecipe(endpoint: Self.endpoint(target), build: make, admit: admit, guardWrite: guardWrite, token: token)
   }
 
   /// The endpoint a destination's transport reports.
@@ -422,8 +516,10 @@ public enum OperationRefused: Error, Equatable, Sendable {
       return TransportEndpoint(kind: .hid, id: String(format: "%08X", device.locationID ?? 0), displayName: device.product ?? "HID")
     case .console(let connection):
       return TransportEndpoint(kind: .mock, id: String(connection), displayName: String(connection))
-    case .datagram(let host, let port):
+    case .datagram(let host, let port, _):
       return TransportEndpoint(kind: .tcp, id: "\(host):\(port)", displayName: "\(host):\(port)")
+    case .spooler(let queue):
+      return TransportEndpoint(kind: .mock, id: queue, displayName: queue)
     }
   }
 
@@ -434,11 +530,22 @@ public enum OperationRefused: Error, Equatable, Sendable {
     guard case .pos(let payload) = operation.command, let target = posTarget(operation.destination) else {
       throw OperationRefused.noPrinter
     }
-    let request = POSRequest(target: target) { [weak self] in
+    var redaction: (@Sendable (Int) -> String)?
+    if operation.sensitive { redaction = { @Sendable count in PrinterDispatch.redactionNote(count) } }
+    let request = POSRequest(target: target, redaction: redaction) { [weak self] in
       guard let self else { throw OperationRefused.windowClosed }
       try await self.admit(operation)
     }
-    return try await posLink.send(payload.steps, to: request)
+    do {
+      return try await posLink.send(payload.steps, to: request)
+    } catch let partial as POSPartialSend {
+      throw PartialSend(sent: partial.sent, total: partial.total, reason: partial.reason)
+    }
+  }
+
+  /// The traffic log's line for bytes kept out of it.
+  nonisolated static func redactionNote(_ count: Int) -> String {
+    String(format: L("%lld bytes not shown: they hold a password or key"), Int64(count))
   }
 
   private func posTarget(_ destination: PrinterDestination) -> POSTarget? {
@@ -467,38 +574,61 @@ public enum OperationRefused: Error, Equatable, Sendable {
   }
 
   /// Open the console's connection for a connect operation. Writes on it need a permit
-  /// that only ``writeConsole(_:on:)`` issues.
+  /// that only ``writeConsole(_:on:)`` issues, for this very transport.
   func connectConsole(_ operation: PrinterOperation, on connection: PrinterConnection) async throws {
     guard case .consoleConnect = operation.command else { throw OperationRefused.noPrinter }
     try await admit(operation)
-    await connection.connect(try transport(for: operation))
+    let transport = try transport(for: operation)
+    await connection.connect(transport)
+    if connection.transport as AnyObject === transport, let token = transport.token {
+      consoleTransports = [connection.connectionID: token]
+    }
   }
 
-  /// One console write, after ``admit(_:)``, on the connection it was accepted for.
+  /// One console write, after ``admit(_:)``, on the connection it was accepted for. The permit
+  /// names that connection's transport and the bytes, so no other transport or write can use it.
   func writeConsole(_ operation: PrinterOperation, on connection: PrinterConnection) async throws {
     guard case .consoleWrite(let data) = operation.command, case .console(let id) = operation.destination else {
       throw OperationRefused.noPrinter
     }
     try await admit(operation)
-    consolePermit = (id, data)
+    guard let transport = consoleTransports[id] else { throw OperationRefused.destinationChanged }
+    consolePermit = (transport, data)
     defer { consolePermit = nil }
     await connection.write(data, connection: id)
   }
 
-  private func takeConsolePermit(_ data: Data) -> Bool {
-    guard let permit = consolePermit, permit.data == data else { return false }
+  private func takeConsolePermit(_ data: Data, transport: UInt64) -> Bool {
+    guard let permit = consolePermit, permit.transport == transport, permit.data == data else { return false }
     consolePermit = nil
     return true
   }
 
-  /// Auto Set IP's Save, after ``admit(_:)``: one datagram with the packet the operation holds.
-  func sendDatagram(_ operation: PrinterOperation, exchange: DatagramExchange) async throws {
-    guard case .autoIPSave(let packet) = operation.command, case .datagram(let host, let port) = operation.destination else {
+  /// Auto Set IP's Save, after ``admit(_:)``: one datagram with the packet the operation holds,
+  /// from the interface it was accepted with. Refused when that interface is gone.
+  func sendDatagram(_ operation: PrinterOperation) async throws {
+    guard case .autoIPSave(let packet) = operation.command,
+          case .datagram(let host, let port, let interface) = operation.destination else {
       throw OperationRefused.noPrinter
     }
     try await admit(operation)
+    if let interface, !interfaces().contains(interface) { throw OperationRefused.interfaceGone }
     log.append(.sent, packet, note: "UDP \(host):\(port)")
-    try await AutoIP.save(packet, exchange: exchange, host: host, port: port)
+    try await AutoIP.save(packet, exchange: datagrams(interface), host: host, port: port)
+  }
+
+  /// Driver Print: the text goes to the queue the operation names, after ``admit(_:)``, only if
+  /// that queue is still installed. Never another queue.
+  func printDriver(_ operation: PrinterOperation) async throws -> String {
+    guard case .driverPrint(let text, let title) = operation.command, case .spooler(let queue) = operation.destination,
+          !queue.isEmpty else {
+      throw OperationRefused.queueUnavailable
+    }
+    try await admit(operation)
+    let installed = try await spooler.queues()
+    try await admit(operation)
+    guard installed.contains(queue) else { throw OperationRefused.queueUnavailable }
+    return try await spooler.submit(text, queue, title)
   }
 
   /// Net Monitor's transports: a new one per reconnect, each running ``admit(_:)`` before
@@ -510,9 +640,11 @@ public enum OperationRefused: Error, Equatable, Sendable {
     return { _ in recipe.make() }
   }
 
-  /// Connect test: opens and closes TCP connections, writes nothing.
+  /// Connect test: opens and closes TCP connections, writes nothing. A valid address is
+  /// used in its canonical form.
   func connectTest(host: String, timeout: Duration) async -> Bool {
-    await LANTools.connectTest(host: host, timeout: timeout, factory: posFactory)
+    let host = IPv4Octets(host)?.description ?? host
+    return await LANTools.connectTest(host: host, timeout: timeout, factory: posFactory)
   }
 
   // MARK: Window
@@ -538,33 +670,41 @@ private struct TransportRecipe: Sendable {
   let endpoint: TransportEndpoint
   let build: @Sendable () -> any PrinterTransport
   let admit: @Sendable () async throws -> Void
-  let guardWrite: (@Sendable (Data) async throws -> Void)?
+  let guardWrite: @Sendable (Data) async throws -> Void
+  let token: UInt64?
 
-  func make() -> any PrinterTransport {
-    AdmittedTransport(endpoint: endpoint, make: build, admit: admit, guardWrite: guardWrite)
+  func make() -> AdmittedTransport {
+    AdmittedTransport(endpoint: endpoint, make: build, admit: admit, guardWrite: guardWrite, token: token)
   }
 }
 
-/// A transport made for one operation. Every open runs the operation's check first, and
-/// every write the optional guard, so nothing is opened or written for a stale operation.
-private actor AdmittedTransport: PrinterTransport {
+/// A transport made for one operation. Every open runs the operation's check first, and every
+/// write or exchange the write check (the operation's check, or the console's permit), so
+/// nothing is opened or written for a stale operation, even between the packets of one action.
+actor AdmittedTransport: PrinterTransport {
   nonisolated let endpoint: TransportEndpoint
+  /// Identifies a console transport for the console's permits.
+  nonisolated let token: UInt64?
   private let make: @Sendable () -> any PrinterTransport
   private var inner: (any PrinterTransport)?
   private let admit: @Sendable () async throws -> Void
-  private let guardWrite: (@Sendable (Data) async throws -> Void)?
+  private let guardWrite: @Sendable (Data) async throws -> Void
   private var opened = false
   private var log: TrafficLog?
   private var logChanged = false
+  /// Writes that reached the port (not counting exchanges, which probe or query).
+  private(set) var completedWrites = 0
 
   /// `make` runs only once the first open passed `admit`: nothing is created for a refused
   /// operation.
   init(endpoint: TransportEndpoint, make: @escaping @Sendable () -> any PrinterTransport,
-       admit: @escaping @Sendable () async throws -> Void, guardWrite: (@Sendable (Data) async throws -> Void)?) {
+       admit: @escaping @Sendable () async throws -> Void, guardWrite: @escaping @Sendable (Data) async throws -> Void,
+       token: UInt64? = nil) {
     self.endpoint = endpoint
     self.make = make
     self.admit = admit
     self.guardWrite = guardWrite
+    self.token = token
   }
 
   var isOpen: Bool { opened }
@@ -603,8 +743,9 @@ private actor AdmittedTransport: PrinterTransport {
   }
 
   func write(_ data: Data, options: WriteOptions) async throws {
-    try await guardWrite?(data)
+    try await guardWrite(data)
     try await forward { try await $0.write(data, options: options) }
+    completedWrites += 1
   }
 
   func read(exactly count: Int, timeout: Duration) async throws -> Data {
@@ -618,7 +759,7 @@ private actor AdmittedTransport: PrinterTransport {
   func discardInput() async throws { try await forward { try await $0.discardInput() } }
 
   func exchange(_ request: Data, responseLength: Int, timeout: Duration) async throws -> Data {
-    try await guardWrite?(request)
+    try await guardWrite(request)
     return try await forward { try await $0.exchange(request, responseLength: responseLength, timeout: timeout) }
   }
 

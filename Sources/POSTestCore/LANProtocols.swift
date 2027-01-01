@@ -181,11 +181,13 @@ public enum NetMonitor {
     /// After five empty reads: lamps 0…8 black and "online" red.
     public static let lost: [MonitorLED] = [MonitorLED](repeating: .black, count: 9) + [.red]
 
-    /// Run until the task is cancelled. Reconnects every second after a failure and after
-    /// five consecutive empty or failed reads.
+    /// Run until the task is cancelled, or an open or poll fails with an error `ends` accepts
+    /// (a refused write). Reconnects every second after another failure and after five
+    /// consecutive empty or failed reads.
     public static func run(host: String, connectTimeout: Duration = .seconds(1), readTimeout: Duration = .milliseconds(300),
                            factory: POSTransportFactory = POSLink.systemFactory,
                            sleeper: any POSSleeper = SystemSleeper(), log: TrafficLog? = nil,
+                           ends: @escaping @Sendable (Error) -> Bool = { _ in false },
                            events: @escaping @Sendable (NetMonitorEvent) async -> Void) async {
         let target = POSTarget.net(host: host, port: port, connectTimeout: connectTimeout)
         var stopped = false
@@ -193,6 +195,7 @@ public enum NetMonitor {
             let link = factory(target)
             if let log { await link.setTrafficLog(log) }
             do { try await link.open() } catch {
+                if ends(error) { break }
                 await events(.leds(allBlack))
                 await events(.disconnected)
                 do { try await sleeper.sleep(for: .seconds(1)) } catch { stopped = true }
@@ -203,7 +206,13 @@ public enum NetMonitor {
             var failures = 0
             while !stopped && !Task.isCancelled {
                 var reply = Data()
-                do { try await link.write(poll) } catch { reply = Data() }
+                do { try await link.write(poll) } catch {
+                    if ends(error) {
+                        stopped = true
+                        break
+                    }
+                    reply = Data()
+                }
                 do { try await sleeper.sleep(for: .milliseconds(100)) } catch {
                     stopped = true
                     break

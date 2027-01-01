@@ -34,6 +34,8 @@ final class Wire: @unchecked Sendable {
     var respond: @Sendable (Data) -> Data? = { _ in nil }
     /// Runs inside every `open()`, before the transport counts as open.
     var openHook: @Sendable (String) async throws -> Void = { _ in }
+    /// Runs inside every write (and the write of an exchange), before the bytes count as written.
+    var writeHook: @Sendable (String, Data) async -> Void = { _, _ in }
     /// Runs when a transport is given a traffic log.
     var logHook: @Sendable (String) -> Void = { _ in }
 
@@ -89,6 +91,8 @@ actor FakeTransport: PrinterTransport {
     private let wire: Wire
     private var opened = false
     private var input = Data()
+    /// The traffic log the transport was given: written bytes go to it, as PrinterKit's do.
+    private var log: TrafficLog?
 
     init(label: String, wire: Wire) {
         self.label = label
@@ -112,6 +116,8 @@ actor FakeTransport: PrinterTransport {
 
     func write(_ data: Data, options: WriteOptions) async throws {
         guard opened else { throw TransportError.notOpen }
+        await wire.writeHook(label, data)
+        log?.record(.sent, data)
         wire.record("\(label) " + data.map { String(format: "%02X", $0) }.joined(separator: " "))
         if let reply = wire.respond(data) { input += reply }
     }
@@ -138,8 +144,10 @@ actor FakeTransport: PrinterTransport {
     }
 
     func setTrafficLog(_ log: TrafficLog?) {
-        wire.logHook(label)
+        self.log = log
+        // Recorded before the hook runs, so a test waiting for it sees the hook reached.
         if log != nil { wire.recordLogged(label) }
+        wire.logHook(label)
     }
 }
 
@@ -163,15 +171,120 @@ func temporaryDefaults() -> UserDefaults {
 /// answers with `found`, never the network.
 @MainActor
 func makeApp(_ wire: Wire, tool: Tool? = .pos, defaults: UserDefaults = temporaryDefaults(),
-             found: [Data] = []) -> AppModel {
+             found: [Data] = [], interfaces: Interfaces = Interfaces(), spooler: FakeSpooler = FakeSpooler()) -> AppModel {
     var environment = AppEnvironment()
     environment.posTransports = wire.posFactory
     environment.deviceTransports = wire.deviceFactory
     environment.usbSnapshots = { AsyncStream { $0.finish() } }
     environment.usbDiscover = { [] }
     environment.defaults = defaults
-    environment.datagrams = { _ in { _, _, _, _, _ in found } }
+    environment.datagrams = { interface in
+        { payload, host, port, _, _ in
+            interfaces.sent(payload, host: host, port: port, from: interface)
+            return found
+        }
+    }
+    environment.interfaces = { interfaces.list }
+    environment.spooler = spooler.spooler
     return AppModel(settingsURL: temporarySettingsURL(), tool: tool, environment: environment)
+}
+
+/// Local interfaces the fake system reports, and the datagrams “sent” from them. Nothing
+/// reaches the network.
+final class Interfaces: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _list: [IPv4Interface]
+    private var _datagrams: [(payload: Data, host: String, port: UInt16, interface: IPv4Interface?)] = []
+    init(_ list: [IPv4Interface] = []) { _list = list }
+    var list: [IPv4Interface] {
+        get { lock.withLock { _list } }
+        set { lock.withLock { _list = newValue } }
+    }
+    var datagrams: [(payload: Data, host: String, port: UInt16, interface: IPv4Interface?)] { lock.withLock { _datagrams } }
+    func sent(_ payload: Data, host: String, port: UInt16, from interface: IPv4Interface?) {
+        lock.withLock { _datagrams.append((payload, host, port, interface)) }
+    }
+}
+
+/// A print spooler that records jobs instead of submitting them.
+final class FakeSpooler: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _queues: [String]
+    private var _defaultQueue: String?
+    private var _jobs: [(queue: String, title: String)] = []
+    /// Runs inside the default-queue lookup, before it answers.
+    var defaultHook: @Sendable () async -> Void = {}
+    init(queues: [String] = [], defaultQueue: String? = nil) {
+        _queues = queues
+        _defaultQueue = defaultQueue
+    }
+    var queues: [String] {
+        get { lock.withLock { _queues } }
+        set { lock.withLock { _queues = newValue } }
+    }
+    var jobs: [(queue: String, title: String)] { lock.withLock { _jobs } }
+    var spooler: DriverSpooler {
+        DriverSpooler(queues: { [self] in queues }, defaultQueue: { [self] in
+            await defaultHook()
+            return lock.withLock { _defaultQueue }
+        }, submit: { [self] _, queue, title in
+            lock.withLock { _jobs.append((queue, title)) }
+            return "request id is \(queue)-1"
+        })
+    }
+}
+
+/// A barrier a fake can block on: `entered` becomes true when the first caller arrives; every
+/// caller waits until `release()`.
+final class Barrier: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _entered = false
+    private var released = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    var entered: Bool { lock.withLock { _entered } }
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let resume = lock.withLock { () -> Bool in
+                _entered = true
+                if released { return true }
+                waiters.append(continuation)
+                return false
+            }
+            if resume { continuation.resume() }
+        }
+    }
+    /// Block the calling thread (a synchronous hook) until `release()`.
+    func block() {
+        let semaphore = DispatchSemaphore(value: 0)
+        let wait = lock.withLock { () -> Bool in
+            _entered = true
+            if released { return false }
+            blocked.append(semaphore)
+            return true
+        }
+        if wait { semaphore.wait() }
+    }
+    private var blocked: [DispatchSemaphore] = []
+    func release() {
+        let (pending, threads) = lock.withLock { () -> ([CheckedContinuation<Void, Never>], [DispatchSemaphore]) in
+            released = true
+            defer {
+                waiters = []
+                blocked = []
+            }
+            return (waiters, blocked)
+        }
+        pending.forEach { $0.resume() }
+        threads.forEach { $0.signal() }
+    }
+}
+
+/// Wait until every traffic log record made so far has reached the log.
+@MainActor
+func drain(_ log: TrafficLog) async -> Bool {
+    let marker = "drain-" + UUID().uuidString
+    log.record(.info, Data(), note: marker)
+    return await eventually { log.entries.contains { $0.note == marker } }
 }
 
 extension AppModel {

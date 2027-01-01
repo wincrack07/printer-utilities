@@ -196,15 +196,15 @@ struct NetSettingsSheet: View {
         SheetFrame(title: "Net Settings", width: 600) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
                 addressRow("IP Address", $model.settings.net.ip, L("Set IP"), L("Change the printer's IP address?"),
-                           detail: { $0.ip }) { try $0.setIPCommand() }
+                           detail: { Self.canonical($0.ip) }) { try $0.setIPCommand() }
                 addressRow("Subnet Mask", $model.settings.net.mask, L("Set Mask"), L("Change the printer's subnet mask?"),
-                           detail: { $0.mask }) { try $0.setMaskCommand() }
+                           detail: { Self.canonical($0.mask) }) { try $0.setMaskCommand() }
                 addressRow("Gateway", $model.settings.net.gateway, L("Set Gateway"), L("Change the printer's gateway?"),
-                           detail: { $0.gateway }) { try $0.setGatewayCommand() }
+                           detail: { Self.canonical($0.gateway) }) { try $0.setGatewayCommand() }
                 GridRow {
                     Color.clear.frame(width: 1, height: 1)
                     POSConfirm(L("Set All Three"), question: L("Change the printer's IP address, mask and gateway?")) {
-                        model.prepareNet(detail: Self.addresses) { try $0.setAddressCommand() }
+                        model.prepareNet(detail: POSAppModel.addressDetail) { try $0.setAddressCommand() }
                     }
                 }
                 Divider().gridCellColumns(2)
@@ -227,14 +227,10 @@ struct NetSettingsSheet: View {
                     Color.clear.frame(width: 1, height: 1)
                     HStack {
                         POSConfirm(L("Wi-Fi Set"), question: L("Change the printer's Wi-Fi settings?")) {
-                            let encoding = model.encoding
-                            return model.prepareNet(detail: { $0.ssid }) { try $0.wifiCommand(encoding: encoding) }
+                            model.prepareWiFi()
                         }
                         POSConfirm(L("Set All"), question: L("Change the printer's network and Wi-Fi settings?")) {
-                            let encoding = model.encoding
-                            return model.prepareNet(detail: { Self.addresses($0) + "\n" + $0.ssid }) {
-                                try $0.setAllCommand(encoding: encoding)
-                            }
+                            model.prepareSetAll()
                         }
                     }
                 }
@@ -258,10 +254,8 @@ struct NetSettingsSheet: View {
         }
     }
 
-    /// IP address, mask and gateway, as Set All Three sends them.
-    private static func addresses(_ net: NetSettings) -> String {
-        [net.ip, net.mask, net.gateway].joined(separator: " · ")
-    }
+    /// An address as the bytes carry it.
+    private static func canonical(_ text: String) -> String { IPv4Octets(text)?.description ?? text }
 
     private func addressRow(_ title: LocalizedStringKey, _ value: Binding<String>, _ action: String, _ question: String,
                             detail: @escaping (NetSettings) -> String?,
@@ -304,11 +298,7 @@ struct BluetoothSheet: View {
             HStack {
                 Spacer()
                 POSConfirm(L("Set"), question: L("Change the printer's Bluetooth settings?")) {
-                    let settings = bt
-                    let encoding = model.encoding
-                    return model.prepare(detail: settings.setName ? settings.name : nil, success: L("Set successful!")) {
-                        [POSStep(try settings.command(encoding: encoding))]
-                    }
+                    model.prepareBluetooth(bt)
                 }
             }
         }
@@ -431,11 +421,7 @@ struct QueuingSheet: View {
                 }
                 Spacer()
                 POSConfirm(L("Set"), question: L("Store this queuing ticket in the printer?")) {
-                    let ticket = self.ticket
-                    let encoding = model.encoding
-                    return model.prepare(detail: "\(L("Initial Value")) · \(ticket.initialValue)", success: L("Set successful!")) {
-                        [POSStep(try ticket.setCommand(encoding: encoding))]
-                    }
+                    model.prepareQueuing(ticket)
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -448,7 +434,6 @@ struct QueuingSheet: View {
 struct DriverTestSheet: View {
     @EnvironmentObject private var model: POSAppModel
     @State private var queues: [String] = []
-    @State private var submitting = false
 
     var body: some View {
         SheetFrame(title: "Driver Print") {
@@ -467,27 +452,16 @@ struct DriverTestSheet: View {
             HStack {
                 Button("Printer…") { printWithDialog() }
                 Spacer()
-                Button("Driver Print Test") { Task { await submit() } }
+                Button("Driver Print Test") { Task { await model.driverPrint() } }
                     .buttonStyle(.borderedProminent)
-                    .disabled(submitting || (model.settings.driverQueue.isEmpty && queues.isEmpty))
+                    .disabled(model.busy)
             }
         }
         .task { await reload() }
     }
 
     private func reload() async {
-        queues = (try? await SpoolerPrinting.queues()) ?? []
-    }
-
-    private func submit() async {
-        submitting = true
-        defer { submitting = false }
-        var queue = model.settings.driverQueue
-        if queue.isEmpty { queue = await DriverTest.defaultQueue() ?? queues.first ?? "" }
-        do {
-            let receipt = try await SpoolerPrinting.text(DriverTest.text, queue: queue, title: DriverTest.directTitle)
-            model.status = receipt
-        } catch { model.report(error) }
+        queues = await model.driverQueues()
     }
 
     /// The system print dialog, then one page per copy (the dialog handles copies).

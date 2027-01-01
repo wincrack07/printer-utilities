@@ -98,7 +98,8 @@ final class ReviewProbeTests: XCTestCase {
                 app.g80.tests = []
                 app.g80.testInterfaces()
             }
-            _ = await eventually { app.gate.waiting == 1 }
+            let waiting = await eventually { app.gate.waiting == 1 }
+            XCTAssertTrue(waiting, "request \(i) waits for the gate")
             app.detect.apply([printerB])
             await signal.fire()
             try await hold.value
@@ -189,7 +190,8 @@ final class ReviewProbeTests: XCTestCase {
         wire.openHook = { _ in if first.take() { await signal.wait() } }
         let monitor = app.pos.netMonitor
         monitor.start(host: "127.0.0.1", timeout: 1)
-        _ = await eventually { !wire.posTargets.isEmpty }
+        let opening = await eventually { !wire.posTargets.isEmpty }
+        XCTAssertTrue(opening)
         for i in 2...14 {
             monitor.stop()
             monitor.start(host: "127.0.0.\(i)", timeout: 1)
@@ -233,7 +235,8 @@ final class ReviewProbeTests: XCTestCase {
             let confirmed = try XCTUnwrap(i == 1 ? app.g80.prepare(.interfaceTest([])) : app.g80.prepareTimedSend())
             XCTAssertEqual(confirmed.destination, .tcp(host: "127.0.0.1", port: 9100, connectTimeout: .seconds(2)))
             app.g80.run(confirmed)
-            _ = await eventually { app.gate.waiting == 1 }
+            let waiting = await eventually { app.gate.waiting == 1 }
+            XCTAssertTrue(waiting)
             await signal.fire()
             await set.value
             XCTAssertEqual(app.pos.settings.printerIP, "127.0.0.2")
@@ -251,7 +254,8 @@ final class ReviewProbeTests: XCTestCase {
         _ = await eventually { !wire.posTargets.isEmpty }
         let ordinary = Task { await app.pos.send(Data([0x22])) }
         let admin = Task { await app.pos.setNewID() }
-        _ = await eventually { await app.dispatch.posQueuedCalls >= 3 }
+        let queued = await eventually { await app.dispatch.posQueuedCalls >= 3 }
+        XCTAssertTrue(queued)
         app.windowClosed()
         await signal.fire()
         await app.windowLifecycleSettled()
@@ -307,7 +311,8 @@ final class ReviewProbeTests: XCTestCase {
         }
         wire.openHook = { label in if label.hasPrefix("usb 011") { await signal.wait() } }
         app.g80.identify()
-        _ = await eventually { wire.deviceTargets.count == 1 }
+        let opening = await eventually { wire.deviceTargets.count == 1 }
+        XCTAssertTrue(opening)
         app.detect.apply([printerB])
         app.g80.destinationMayHaveChanged()
         await signal.fire()
@@ -384,18 +389,23 @@ final class ReviewProbeTests: XCTestCase {
         app.detect.apply([printerB])
         app.selectUSB(USBAutoDetect.anyPrinter)
         app.g80.form.selected = [.ip]
-        let semaphore = DispatchSemaphore(value: 0)
-        wire.logHook = { _ in _ = semaphore.wait(timeout: .now() + 1) }
+        // An explicit barrier: the read stops where its transport gets the log, and the test
+        // checks it got there before changing the printer.
+        let barrier = Barrier()
+        wire.logHook = { _ in barrier.block() }
         app.g80.readSelected()
-        _ = await eventually { wire.logged.count == 1 }
+        let reached = await eventually { barrier.entered }
+        XCTAssertTrue(reached, "the read reached its suspension point")
+        XCTAssertEqual(wire.logged.count, 1)
         app.detect.apply([printerA, printerB])
         XCTAssertEqual(app.resolveUSB(), printerA)
-        semaphore.signal()
-        _ = await eventually { !app.g80.busy }
+        barrier.release()
+        let read = await eventually { !app.g80.busy }
+        XCTAssertTrue(read)
         XCTAssertFalse(app.g80.canWriteSelected, "\(app.g80.sources)")
-        semaphore.signal()
         app.g80.writeSelected()
-        _ = await eventually { !app.g80.busy }
+        let written = await eventually { !app.g80.busy }
+        XCTAssertTrue(written)
         XCTAssertFalse(wire.writes.contains { $0.hasPrefix("usb 01100000") && $0.hasSuffix("7F 00 00 0D") }, "\(wire.events)")
     }
 }

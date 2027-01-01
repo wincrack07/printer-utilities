@@ -20,19 +20,46 @@ public enum POSTarget: Equatable, Sendable {
 public typealias POSTransportFactory = @Sendable (POSTarget) -> any PrinterTransport
 
 /// One command's destination, fixed when the command was accepted, and the check that
-/// decides, when its turn comes, whether it may still be sent.
+/// decides, before every write, whether it may still be sent.
 package struct POSRequest: Sendable {
     /// Where the bytes go. The link opens exactly this target; it never follows a later
     /// selection.
     package let target: POSTarget
-    /// Runs once the request's turn in the queue comes, before the held port is reused or a
-    /// transport is opened. Throwing refuses the request: nothing is opened or written.
+    /// Runs when the request's turn in the queue comes, before each step that starts a new
+    /// frame, and again after every asynchronous acquisition (the queue, a port open) before
+    /// the write. Throwing refuses the rest: nothing more is opened or written.
     package let admit: @Sendable () async throws -> Void
+    /// Set for a request whose bytes hold a credential: the payload stays out of the traffic
+    /// log, which gets this note (with the byte count) instead.
+    package let redaction: (@Sendable (Int) -> String)?
 
-    /// A request for `target`, sent only if `admit` returns when its turn comes.
-    package init(target: POSTarget, admit: @escaping @Sendable () async throws -> Void) {
+    /// A request for `target`, sent only while `admit` returns.
+    package init(target: POSTarget, redaction: (@Sendable (Int) -> String)? = nil,
+                 admit: @escaping @Sendable () async throws -> Void) {
         self.target = target
+        self.redaction = redaction
         self.admit = admit
+    }
+}
+
+/// A request that stopped after some of its steps were written: `sent` of `total` steps
+/// reached the printer, then `reason` stopped it.
+public struct POSPartialSend: Error, Sendable {
+    /// Steps written.
+    public let sent: Int
+    /// Steps in the request.
+    public let total: Int
+    /// Bytes written.
+    public let bytes: Int
+    /// Why the rest was not sent.
+    public let reason: any Error
+
+    /// A partial send.
+    public init(sent: Int, total: Int, bytes: Int, reason: any Error) {
+        self.sent = sent
+        self.total = total
+        self.bytes = bytes
+        self.reason = reason
     }
 }
 
@@ -119,11 +146,15 @@ public actor POSLink {
     }
 
     /// The held COM/USB port when it belongs to `target`, otherwise a new transport. NET gets
-    /// a new connection for every write and leaves a held port alone.
-    private func transport(for target: POSTarget) async throws -> any PrinterTransport {
+    /// a new connection for every write and leaves a held port alone. `logged` false keeps
+    /// the traffic log off the transport (a credential).
+    private func transport(for target: POSTarget, logged: Bool) async throws -> any PrinterTransport {
         if !target.connectsPerWrite {
             if let open, openTarget == target {
-                if await open.isOpen { return open }
+                if await open.isOpen {
+                    await open.setTrafficLog(logged ? log : nil)
+                    return open
+                }
                 self.open = nil
                 openTarget = nil
             } else if open != nil {
@@ -131,7 +162,7 @@ public actor POSLink {
             }
         }
         let link = factory(target)
-        if let log { await link.setTrafficLog(log) }
+        if logged, let log { await link.setTrafficLog(log) }
         try await link.open()
         if !target.connectsPerWrite {
             open = link
@@ -141,8 +172,12 @@ public actor POSLink {
     }
 
     /// Send steps to the request's destination, in order and honouring each pause, once
-    /// earlier calls finish. When its turn comes the request's ``POSRequest/admit`` runs
-    /// first; if it throws, nothing is opened or written. Returns the number of bytes written.
+    /// earlier calls finish. The request's ``POSRequest/admit`` runs when its turn comes,
+    /// before every step that starts a frame and again after the port is acquired, right
+    /// before the write. A step marked ``POSStep/continues`` and the steps after it up to the
+    /// end of the frame are written without stopping once the frame started. Returns the
+    /// number of bytes written; throws ``POSPartialSend`` when it stopped after a step was
+    /// written.
     @discardableResult
     package func send(_ steps: [POSStep], to request: POSRequest,
                      options: WriteOptions = WriteOptions(timeout: .seconds(30))) async throws -> Int {
@@ -152,16 +187,25 @@ public actor POSLink {
             scheduleIdleClose()
             release()
         }
-        try await request.admit()
-        return try await write(steps, to: request.target, options: options)
-    }
-
-    private func write(_ steps: [POSStep], to target: POSTarget, options: WriteOptions) async throws -> Int {
+        let target = request.target
+        let logged = request.redaction == nil
         var total = 0
+        var written = 0
+        var inFrame = false
         do {
             for step in steps {
-                try Task.checkCancellation()
-                let link = try await transport(for: target)
+                if !inFrame {
+                    try Task.checkCancellation()
+                    try await request.admit()
+                }
+                let link = try await transport(for: target, logged: logged)
+                // The open (or the wait for the port) may have taken time: check again.
+                if !inFrame {
+                    do { try await request.admit() } catch {
+                        if target.connectsPerWrite { await link.close() }
+                        throw error
+                    }
+                }
                 do {
                     try await link.write(step.data, options: options)
                 } catch {
@@ -172,12 +216,31 @@ public actor POSLink {
                     }
                     throw error
                 }
+                if let redaction = request.redaction {
+                    log?.record(.sent, Data(), note: redaction(step.data.count))
+                    if !target.connectsPerWrite, let log { await link.setTrafficLog(log) }
+                }
                 if target.connectsPerWrite { await link.close() }
                 total += step.data.count
-                if step.pause > .zero { try await Task.sleep(for: step.pause) }
+                written += 1
+                inFrame = step.continues
+                if step.pause > .zero {
+                    if inFrame {
+                        // Inside a frame the printer waits for the rest: the pause is kept
+                        // even when the caller is cancelled.
+                        let pause = step.pause
+                        await Task.detached { try? await Task.sleep(for: pause) }.value
+                    } else {
+                        try await Task.sleep(for: step.pause)
+                    }
+                }
             }
-        } catch is CancellationError {
-            throw TransportError.cancelled
+        } catch {
+            // Cancelled in the pause after the last step: everything was written.
+            if written == steps.count { return total }
+            let reason: any Error = error is CancellationError ? TransportError.cancelled : error
+            if written > 0 { throw POSPartialSend(sent: written, total: steps.count, bytes: total, reason: reason) }
+            throw reason
         }
         return total
     }
