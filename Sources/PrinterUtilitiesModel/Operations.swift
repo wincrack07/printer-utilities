@@ -90,6 +90,15 @@ public enum POSEffect: Sendable, Equatable {
   case dipSwitch(DIPModel, UInt8)
 }
 
+/// Settings a printer stores together and Home writes as one packet, so a write of one
+/// carries the others as they were read.
+public enum SettingsGroup: Hashable, Sendable, CaseIterable {
+  /// G80's software DIP switches with the baud.
+  case dip
+  /// G80's cut beep: on or off, duration and count.
+  case cutBeep
+}
+
 /// Everything the app can send to a printer. Each case holds the exact bytes or the fully
 /// resolved arguments they are built from.
 public enum PrinterCommand: Sendable {
@@ -148,6 +157,9 @@ public struct PrinterOperation: Sendable, Identifiable, PrinterConfirmable {
   let dispatcher: UInt64
   /// Every slot it depends on, with its value then.
   let accepted: [PrinterSlot: PrinterAddress]
+  /// The change count of each group its bytes were built from (Home's composite writes).
+  /// Refused when another write may have changed a group since.
+  let basedOn: [SettingsGroup: UInt64]
 
   /// What happens to its reply.
   public var reply: ReplyHandling {
@@ -160,7 +172,8 @@ public struct PrinterOperation: Sendable, Identifiable, PrinterConfirmable {
 
   fileprivate init(id: UInt64, owner: GateOwner, command: PrinterCommand, destination: PrinterDestination,
                    probes: [Interface: PrinterDestination], key: DestinationKey?, detail: String?, destinationName: String,
-                   sensitive: Bool, session: UInt64, dispatcher: UInt64, accepted: [PrinterSlot: PrinterAddress]) {
+                   sensitive: Bool, session: UInt64, dispatcher: UInt64, accepted: [PrinterSlot: PrinterAddress],
+                   basedOn: [SettingsGroup: UInt64]) {
     self.id = id
     self.owner = owner
     self.command = command
@@ -173,6 +186,7 @@ public struct PrinterOperation: Sendable, Identifiable, PrinterConfirmable {
     self.session = session
     self.dispatcher = dispatcher
     self.accepted = accepted
+    self.basedOn = basedOn
   }
 }
 
@@ -281,6 +295,10 @@ public struct DriverSpooler: Sendable {
   /// Cancel, closing the window and quitting wait for it.
   public private(set) var framesRunning = 0
   private var frameWaiters: [CheckedContinuation<Void, Never>] = []
+  /// How many admitted writes may have changed each group, and the last one that did. The
+  /// app cannot tell whether a network address and a USB attach are the same printer, so a
+  /// write to any printer counts.
+  private var changes: [SettingsGroup: (count: UInt64, by: UInt64)] = [:]
 
   init(gate: PortGate, log: TrafficLog, posFactory: @escaping POSTransportFactory,
        deviceFactory: @escaping DeviceTransportFactory) {
@@ -326,16 +344,18 @@ public struct DriverSpooler: Sendable {
 
   private func make(_ command: PrinterCommand, owner: GateOwner, destination: PrinterDestination,
                     probes: [Interface: PrinterDestination] = [:], key: DestinationKey?, detail: String?, name: String,
-                    sensitive: Bool = false, accepted: [PrinterSlot: PrinterAddress]) -> PrinterOperation {
+                    sensitive: Bool = false, accepted: [PrinterSlot: PrinterAddress],
+                    basedOn: [SettingsGroup: UInt64] = [:]) -> PrinterOperation {
     nextID += 1
     return PrinterOperation(id: nextID, owner: owner, command: command, destination: destination, probes: probes, key: key,
                             detail: detail, destinationName: name, sensitive: sensitive, session: session,
-                            dispatcher: identity, accepted: accepted)
+                            dispatcher: identity, accepted: accepted, basedOn: basedOn)
   }
 
   /// Accept work for the bar's printer, resolved now. `route` turns the printer into the
   /// destination the tool opens (for example port 9100, or the admin port 4000).
   func acceptSelected(_ command: PrinterCommand, owner: GateOwner, detail: String?, sensitive: Bool = false,
+                      basedOn: [SettingsGroup: UInt64] = [:],
                       route: (PrinterAddress) -> PrinterDestination?) throws -> PrinterOperation {
     guard !closing else { throw OperationRefused.windowClosed }
     let key = currentKey
@@ -343,7 +363,7 @@ public struct DriverSpooler: Sendable {
       throw OperationRefused.noPrinter
     }
     return make(command, owner: owner, destination: destination, key: key, detail: detail, name: name(key),
-                sensitive: sensitive, accepted: [.kind: .kind(key.kind), slot: address])
+                sensitive: sensitive, accepted: [.kind: .kind(key.kind), slot: address], basedOn: basedOn)
   }
 
   /// Accept G80's interface test: the feed destination and each checked interface's printer,
@@ -451,6 +471,56 @@ public struct DriverSpooler: Sendable {
       }
       guard live == address else { throw OperationRefused.destinationChanged }
     }
+    // Bytes built from a reading are refused once another write may have changed it. The
+    // operation's own earlier admissions (its open, its probe) do not count.
+    for (group, count) in operation.basedOn {
+      let now = changes[group] ?? (0, 0)
+      guard now.count == count || (now.by == operation.id && now.count == count + 1) else {
+        throw HomeProblem.readAgain
+      }
+    }
+    for group in Self.groups(changedBy: operation.command) where changes[group]?.by != operation.id {
+      changes[group] = ((changes[group]?.count ?? 0) + 1, operation.id)
+    }
+  }
+
+  /// How many admitted writes may have changed a group so far.
+  public func changeCount(_ group: SettingsGroup) -> UInt64 { changes[group]?.count ?? 0 }
+
+  /// The groups a command may change. Reads, cuts, tests, counters, logos and packets for
+  /// another known setting change none; bytes the app cannot classify may change any.
+  nonisolated static func groups(changedBy command: PrinterCommand) -> Set<SettingsGroup> {
+    switch command {
+    case .g80(let g80):
+      switch g80 {
+      case .readCounters, .readStatus, .liveStatus, .refreshStatistics, .readWireless, .identify, .readSelected,
+        .readFields, .monitor, .verifyAddress, .cuts, .interfaceTest, .clearCounters, .clearAllCounters,
+        .downloadLogos, .writeWireless, .writeSerial:
+        return []
+      case .send(let packets, _), .labeled(let packets, _), .write(_, let packets, _):
+        return packets.reduce(into: Set<SettingsGroup>()) { $0.formUnion(groups(changedBy: $1)) }
+      case .factoryDefault, .restart, .timedSend:
+        return Set(SettingsGroup.allCases)
+      }
+    case .consoleConnect, .netMonitor: return []
+    default: return Set(SettingsGroup.allCases)
+    }
+  }
+
+  /// The groups one G80 packet may change.
+  nonisolated static func groups(changedBy packet: Data) -> Set<SettingsGroup> {
+    let p = Data([0x1F, 0x1B, 0x1F]), h = p + Data("SZJBZF".utf8)
+    if packet.count == 11, packet.starts(with: p + Data([0xA1])) { return [.dip] }
+    if packet.starts(with: h + Parameter.beep.key) { return [.cutBeep] }
+    if packet == G80.cut || PrinterTest.allCases.contains(where: { $0.packet == packet }) { return [] }
+    // IP, gateway and MAC setters (G067, G068, G069).
+    if packet.count == 11, packet.starts(with: p + Data([0x91, 0, 0x49, 0x50])) { return [] }
+    if packet.count == 16, packet.starts(with: h + Parameter.gateway.key + Data([2])) { return [] }
+    if packet.count == 13, packet.starts(with: p + Data([0x91, 0, 0x49, 0x44])) { return [] }
+    for field in Parameter.allCases where !field.options.isEmpty && field != .dip {
+      if field.options.indices.contains(where: { (try? field.setting($0)) == packet }) { return [] }
+    }
+    return Set(SettingsGroup.allCases)
   }
 
   // MARK: Writers

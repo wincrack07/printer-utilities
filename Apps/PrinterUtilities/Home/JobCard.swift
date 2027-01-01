@@ -75,7 +75,10 @@ private struct SetButton: View {
 private struct SwitchRow: View {
   let control: HomeControl
   @ObservedObject var home: HomeModel
-  @State private var choice: Bool?
+
+  private var choice: Binding<Bool?> {
+    Binding(get: { home.choice(control) }, set: { home.form.switches[control] = $0 })
+  }
 
   var body: some View {
     LabeledContent(L(control.title)) {
@@ -83,21 +86,17 @@ private struct SwitchRow: View {
         if home.setByHardwareSwitches(control) {
           Text(L("DIP switches")).foregroundStyle(.secondary)
         } else {
-          Picker(L(control.title), selection: $choice) {
+          Picker(L(control.title), selection: choice) {
             Text(L("On")).tag(Bool?.some(true))
             Text(L("Off")).tag(Bool?.some(false))
           }
           .pickerStyle(.segmented).labelsHidden().fixedSize()
-          SetButton(control: control, home: home) { choice.map(request) }
-            .disabled(choice == nil)
+          SetButton(control: control, home: home) { home.choice(control).map(request) }
+            .disabled(home.choice(control) == nil)
         }
       }
     }
-    .onAppear { choice = current }
-    .onChange(of: current) { _, value in choice = value }
   }
-
-  private var current: Bool? { home.isOn(control) }
 
   private func request(_ on: Bool) -> HomeRequest {
     switch control {
@@ -111,88 +110,72 @@ private struct SwitchRow: View {
 
 private struct CharacterSetRow: View {
   @ObservedObject var home: HomeModel
-  @State private var choice = HomeCharacterSet.all[0]
+
+  private var choice: Binding<HomeCharacterSet> {
+    Binding(get: { home.chosenCharacterSet }, set: { home.form.characterSet = $0 })
+  }
 
   var body: some View {
     LabeledContent(L("Character set")) {
       HStack {
-        Picker(L("Character set"), selection: $choice) {
+        Picker(L("Character set"), selection: choice) {
           ForEach(HomeCharacterSet.all) { Text(L($0.id)).tag($0) }
         }
         .labelsHidden().fixedSize()
-        SetButton(control: .characterSet, home: home) { .characterSet(choice) }
+        SetButton(control: .characterSet, home: home) { .characterSet(home.chosenCharacterSet) }
       }
     }
-    .onAppear(perform: sync)
-    .onChange(of: home.characterSet) { _, _ in sync() }
     HStack {
       if home.characterSet == nil, let value = home.value(.characterSet) {
         Text(verbatim: value).foregroundStyle(.secondary)
       }
       Spacer()
       Button {
-        Task { await home.send(.printSample(choice)) }
+        Task { await home.send(.printSample(home.chosenCharacterSet)) }
       } label: {
         Label(L("Print sample"), systemImage: "textformat")
       }
     }
-  }
-
-  private func sync() {
-    if let set = home.characterSet { choice = set }
   }
 }
 
 private struct WidthRow: View {
   let family: Tool
   @ObservedObject var home: HomeModel
-  @State private var choice = 0
+
+  private var choice: Binding<Int> { Binding(get: { home.chosenWidth }, set: { home.form.widthIndex = $0 }) }
 
   var body: some View {
     let widths = HomeOptions.widths(for: family)
     LabeledContent(L("Paper width")) {
       HStack {
-        Picker(L("Paper width"), selection: $choice) {
+        Picker(L("Paper width"), selection: choice) {
           ForEach(widths.indices, id: \.self) { Text(verbatim: widths[$0]).tag($0) }
         }
         .labelsHidden().fixedSize()
-        SetButton(control: .paperWidth, home: home) { .paperWidth(choice) }
+        SetButton(control: .paperWidth, home: home) { .paperWidth(home.chosenWidth) }
       }
     }
-    .onAppear(perform: sync)
-    .onChange(of: home.value(.paperWidth)) { _, _ in sync() }
-  }
-
-  /// The width read, else the widest.
-  private func sync() {
-    let widths = HomeOptions.widths(for: family)
-    choice = home.value(.paperWidth).flatMap(widths.firstIndex) ?? widths.count - 1
   }
 }
 
 private struct DensityRow: View {
   let family: Tool
   @ObservedObject var home: HomeModel
-  @State private var level = 5
+
+  private var level: Binding<Int> { Binding(get: { home.chosenDensity }, set: { home.form.density = $0 }) }
 
   var body: some View {
     let levels = HomeOptions.densities(for: family)
     LabeledContent(L("Print density")) {
       HStack {
-        Picker(L("Print density"), selection: $level) {
+        Picker(L("Print density"), selection: level) {
           ForEach(Array(levels), id: \.self) { Text(verbatim: String($0)).tag($0) }
         }
         .labelsHidden().fixedSize()
-        SetButton(control: .density, home: home) { .density(level) }
+        SetButton(control: .density, home: home) { .density(home.chosenDensity) }
       }
     }
-    .onAppear(perform: sync)
-    .onChange(of: home.value(.density)) { _, _ in sync() }
-  }
-
-  private func sync() {
-    if let value = home.value(.density).flatMap(Int.init) { level = value }
-    level = min(max(level, HomeOptions.densities(for: family).lowerBound), HomeOptions.densities(for: family).upperBound)
   }
 }
 
@@ -200,13 +183,10 @@ private struct DensityRow: View {
 private struct NetworkControls: View {
   let family: Tool
   @ObservedObject var home: HomeModel
-  @State private var ip = ""
-  @State private var mask = ""
-  @State private var gateway = ""
-  @State private var dhcp: Bool?
 
   private var valid: Bool {
-    [ip, gateway].allSatisfy { IPv4Octets($0) != nil } && (family == .g80 || IPv4Octets(mask) != nil)
+    let form = home.form
+    return [form.ip, form.gateway].allSatisfy { IPv4Octets($0) != nil } && (family == .g80 || IPv4Octets(form.mask) != nil)
   }
 
   var body: some View {
@@ -215,47 +195,39 @@ private struct NetworkControls: View {
         LabeledContent(L("IP Address")) { Text(verbatim: current).textSelection(.enabled).monospacedDigit() }
       }
       Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-        field(L("New IP address"), $ip)
-        if family == .pos { field(L("Subnet Mask"), $mask) }
-        field(L("Gateway"), $gateway)
+        field(L("New IP address"), $home.form.ip)
+        if family == .pos { field(L("Subnet Mask"), $home.form.mask) }
+        field(L("Gateway"), $home.form.gateway)
         GridRow {
           Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-          SetButton(control: .address, home: home) { .address(ip: ip, mask: mask, gateway: gateway) }
-            .disabled(!valid)
+          SetButton(control: .address, home: home) {
+            .address(ip: home.form.ip, mask: home.form.mask, gateway: home.form.gateway)
+          }
+          .disabled(!valid)
         }
       }
       if home.offers(.dhcp) {
         LabeledContent(L("DHCP")) {
           HStack {
-            Picker(L("DHCP"), selection: $dhcp) {
+            Picker(L("DHCP"), selection: $home.form.dhcp) {
               Text(L("On")).tag(Bool?.some(true))
               Text(L("Off")).tag(Bool?.some(false))
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
-            SetButton(control: .dhcp, home: home) { dhcp.map(HomeRequest.dhcp) }
-              .disabled(dhcp == nil)
+            SetButton(control: .dhcp, home: home) { home.form.dhcp.map(HomeRequest.dhcp) }
+              .disabled(home.form.dhcp == nil)
           }
         }
       }
       Divider()
       FindPrinters(home: home)
     }
-    .onAppear(perform: fill)
-    .onChange(of: home.value(.address)) { _, _ in fill() }
   }
 
   private func field(_ title: String, _ value: Binding<String>) -> some View {
     GridRow {
       Text(verbatim: title)
       IPv4Field(value).frame(width: 170).accessibilityLabel(Text(verbatim: title))
-    }
-  }
-
-  /// Start from the values the printer reported, when there are any.
-  private func fill() {
-    if let readings = home.current {
-      if ip.isEmpty, let value = readings.ip { ip = value }
-      if gateway.isEmpty, let value = readings.gateway { gateway = value }
     }
   }
 }

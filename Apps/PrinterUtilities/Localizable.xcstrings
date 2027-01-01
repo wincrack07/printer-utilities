@@ -8322,6 +8322,22 @@
         }
       }
     },
+    "Sent, but the printer did not answer at %1$@. Still using %2$@. Turn it off and on, then use Find." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent, but the printer did not answer at %1$@. Still using %2$@. Turn it off and on, then use Find."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado, pero la impresora no respondió en %1$@. Se sigue usando %2$@. Apágala y enciéndela, y luego usa Buscar."
+          }
+        }
+      }
+    },
     "Sent, but the printer still reports %@. Turn it off and on, then read again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8920,6 +8936,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ajustes importados. La impresora USB %@ no está conectada; se mantiene la selección actual."
+          }
+        }
+      }
+    },
+    "Settings may have changed since the last read. Read again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings may have changed since the last read. Read again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La configuración pudo cambiar desde la última lectura. Vuelve a leerla."
           }
         }
       }
@@ -9746,6 +9778,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "La impresora no respondió como se esperaba. Revisa que el tipo de impresora sea el correcto."
+          }
+        }
+      }
+    },
+    "The printer did not report the new address." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The printer did not report the new address."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La impresora no confirmó la dirección nueva."
           }
         }
       }

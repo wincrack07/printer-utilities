@@ -60,6 +60,9 @@ public enum G80Command: Sendable {
   /// Read the fields `request` includes without touching the Parameter Setting form. The
   /// values go to ``Model/fieldsRead`` (Home).
   case readFields(Parameters)
+  /// Read the IP address at a new address and check that it is this one (Home, after a new
+  /// address was sent).
+  case verifyAddress(String)
   case monitor
   /// The editor's bytes when accepted, and the interval.
   case timedSend(Data, every: Duration)
@@ -68,7 +71,7 @@ public enum G80Command: Sendable {
   public var readsBack: Bool {
     switch self {
     case .readCounters, .clearCounters, .readStatus, .liveStatus, .refreshStatistics, .readWireless, .identify,
-      .readSelected, .readFields, .interfaceTest, .monitor:
+      .readSelected, .readFields, .verifyAddress, .interfaceTest, .monitor:
       return true
     default: return false
     }
@@ -465,6 +468,9 @@ extension Parameters {
       guard current(operation), let key = operation.key else { throw DestinationChanged() }
       let fields = Parameter.allCases.filter { result.form.includes($0) && !result.rejected.contains($0) }
       fieldsRead = FieldsRead(key: key, values: result.form, fields: Set(fields), rejected: Set(result.rejected))
+    case .verifyAddress(let ip):
+      let result = try await printer.readSelected(Parameters.request([.ip]))
+      guard !result.rejected.contains(.ip), result.form.ip == ip else { throw HomeProblem.addressNotConfirmed }
     case .downloadLogos(let images):
       let bytes = try await Task.detached { try G80.logos(images) }.value
       // One NV definition: the probe and the last check stay cancellable, the bytes do not.

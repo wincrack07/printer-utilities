@@ -92,7 +92,7 @@ listed under [Write paths](#write-paths).
 ## The destination is fixed when work is accepted
 
 Every write to a printer is a `PrinterOperation`
-(`Sources/PrinterUtilitiesModel/Operations.swift:116`). It is built when the button is
+(`Sources/PrinterUtilitiesModel/Operations.swift:136`). It is built when the button is
 clicked, or when its confirmation opens, and never changes. It holds:
 
 - the destination its transport opens (`PrinterDestination`: one USB attach, host and port,
@@ -116,10 +116,12 @@ only from the live selection or an explicit typed destination:
   the choice resolves when the operation is accepted, so a printer that attaches later and
   sorts first makes the operation stale. A printer with neither a session nor a registry ID
   is never routed automatically.
-- **One check, at every write.** `PrinterDispatch.admit(_:)` (`Operations.swift:435`)
+- **One check, at every write.** `PrinterDispatch.admit(_:)` (`Operations.swift:459`)
   refuses when the operation comes from another dispatch (each `PrinterDispatch` has its own
   identity and stamps it on every operation it accepts), the task was cancelled, the window
-  closed since acceptance, or any accepted slot now resolves to something else. For a
+  closed since acceptance, any accepted slot now resolves to something else, or (Home's
+  composite writes) a settings group changed since the reading its bytes were built from
+  (see [home.md](home.md#values-written-whole)). For a
   bootloader it lists the bootloaders and requires exactly one, with the recorded registry
   entry. It runs before every open, write and exchange, and again after every wait that
   precedes a write (opening a port, a probe reply, a pause between steps), except inside a
@@ -209,11 +211,11 @@ what guards it. File references are to `Sources/` unless they start with `Apps/`
 | --- | --- | --- | --- |
 | `PrinterDispatch.transport(for:at:)` (`PrinterUtilitiesModel/Operations.swift`) | G80 actions, probes, timers | yes | `AdmittedTransport` runs `admit` on every open, write and exchange; a frame write then runs to the end in its own task |
 | `PrinterDispatch.sendPOS(_:)` → `POSLink.send(_:to:)` (`POSTestCore/POSLink.swift`) | every POS command, Set New IP, New ID, Test Print, AutoSend, Home's POS jobs | yes | `admit` before each step and again after the port is opened, except inside a frame |
-| `PrinterDispatch.firmwareTransport(_:)` (`:565`) | firmware image over HID | yes | `admit` once before the `HIDTransport` is made; the transfer is one frame |
-| `PrinterDispatch.connectConsole(_:on:)` (`:578`) | nothing until a write | no | `admit`, then an admitted transport bound to the connection |
-| `PrinterDispatch.writeConsole(_:on:)` (`:590`) | console bytes | yes | `admit`, then the permit for exactly those bytes on that connection |
-| `PrinterDispatch.sendDatagram(_:)` (`:609`) | Auto Set IP Save (UDP broadcast, port 9000) | yes: one device applies it by MAC | `admit`; refused if the interface captured at the click is gone |
-| `PrinterDispatch.printDriver(_:)` (`:622`) | Driver Print's direct test page to one macOS print queue | yes, through the driver | `admit` before and after listing queues; the queue chosen at the click, or the default resolved then; refused if missing, never another queue |
+| `PrinterDispatch.firmwareTransport(_:)` (`:643`) | firmware image over HID | yes | `admit` once before the `HIDTransport` is made; the transfer is one frame |
+| `PrinterDispatch.connectConsole(_:on:)` (`:656`) | nothing until a write | no | `admit`, then an admitted transport bound to the connection |
+| `PrinterDispatch.writeConsole(_:on:)` (`:668`) | console bytes | yes | `admit`, then the permit for exactly those bytes on that connection |
+| `PrinterDispatch.sendDatagram(_:)` (`:687`) | Auto Set IP Save (UDP broadcast, port 9000) | yes: one device applies it by MAC | `admit`; refused if the interface captured at the click is gone |
+| `PrinterDispatch.printDriver(_:)` (`:700`) | Driver Print's direct test page to one macOS print queue | yes, through the driver | `admit` before and after listing queues; the queue chosen at the click, or the default resolved then; refused if missing, never another queue |
 | `PrinterDispatch.monitorFactory(_:)` (`:636`) | Net Monitor polls (TCP 4000) | status queries | a new admitted transport per reconnect; a refusal ends the monitor |
 | `PrinterDispatch.connectTest(host:timeout:)` (`:645`) | TCP connect test | no: opens and closes | canonical address only |
 | `AutoIP.search` from `AutoIPModel.search()` and Home's Find | UDP broadcast search, port 9000 | no: asks devices to answer | the chosen interface, captured at the click; refused if gone; no printer state |
@@ -222,12 +224,12 @@ what guards it. File references are to `Sources/` unless they start with `Apps/`
 | `PrinterShell` / `HexConsole` in PrinterKitUI (`PrinterKitUI/Console.swift:188`) | console bytes on its own connection | yes | not used by the app; the standalone shell's own connection bar |
 
 Callers: G80 `Model.session(_:at:)` and `Model.link(_:at:)`
-(`PrinterUtilitiesModel/G80Model.swift:403`) for every action, the interface test's probes
-and both timers (`timerLoop`, `:936`, which checks the monitor's operation before each poll
+(`PrinterUtilitiesModel/G80Model.swift:426`) for every action, the interface test's probes
+and both timers (`timerLoop`, `:966`, which checks the monitor's operation before each poll
 and the timed send's own operation before each send, sharing one connection); `Model.flash`
-(`:605`); `POSAppModel.attempt(_:)` (`PrinterUtilitiesModel/POSModel.swift:206`) for every
+(`:634`); `POSAppModel.attempt(_:)` (`PrinterUtilitiesModel/POSModel.swift:208`) for every
 POS command, Set New IP, New ID and Test Print, and AutoSend with one operation for its
-whole run; `POSAppModel.autoIPSave` (`:643`); `POSAppModel.driverPrint` (`:684`);
+whole run; `POSAppModel.autoIPSave` (`:688`); `POSAppModel.driverPrint` (`:729`);
 `NetMonitorModel.start` (`PrinterUtilitiesModel/NetMonitorModel.swift:27`);
 `AppModel.connectConsole()` and `runConsole(_:)` (`PrinterUtilitiesModel/AppModel.swift:519`,
 `:573`).
@@ -236,10 +238,11 @@ Every network target is built from the validated, canonical address (`IPv4Octets
 from the text as typed.
 
 Home adds no writer. Its G80 jobs are `G80Command.labeled` (packets from an existing
-builder, plus the confirmation's value) and `G80Command.readFields`, run by
+builder, plus the confirmation's value), `G80Command.readFields` and
+`G80Command.verifyAddress` (the IP read at a new address before the bar follows), run by
 `Model.outcome(of:)`, which reaches `Model.session(_:at:)` like every other G80 action. Its
-POS jobs are `POSPayload`s run by `POSAppModel.attempt(_:)`. Check connection calls
-`connectTest`; Find calls `AutoIP.search` from the interface chosen in Local IP, as Auto Set
+POS jobs are `POSPayload`s run by `POSAppModel.attempt(_:)`. Check connection, and the check
+of a POS printer's new address, call `connectTest`; Find calls `AutoIP.search` from the interface chosen in Local IP, as Auto Set
 IP's Search does.
 
 Nothing else can write with live state:

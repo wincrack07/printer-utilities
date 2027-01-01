@@ -171,7 +171,8 @@ func temporaryDefaults() -> UserDefaults {
 /// answers with `found`, never the network.
 @MainActor
 func makeApp(_ wire: Wire, tool: Tool? = .pos, defaults: UserDefaults = temporaryDefaults(),
-             found: [Data] = [], interfaces: Interfaces = Interfaces(), spooler: FakeSpooler = FakeSpooler()) -> AppModel {
+             found: [Data] = [], interfaces: Interfaces = Interfaces(), spooler: FakeSpooler = FakeSpooler(),
+             settingsURL: URL = temporarySettingsURL()) -> AppModel {
     var environment = AppEnvironment()
     environment.posTransports = wire.posFactory
     environment.deviceTransports = wire.deviceFactory
@@ -186,7 +187,7 @@ func makeApp(_ wire: Wire, tool: Tool? = .pos, defaults: UserDefaults = temporar
     }
     environment.interfaces = { interfaces.list }
     environment.spooler = spooler.spooler
-    return AppModel(settingsURL: temporarySettingsURL(), tool: tool, environment: environment)
+    return AppModel(settingsURL: settingsURL, tool: tool, environment: environment)
 }
 
 /// Local interfaces the fake system reports, and the datagrams “sent” from them. Nothing

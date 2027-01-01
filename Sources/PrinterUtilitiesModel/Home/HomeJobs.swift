@@ -224,6 +224,32 @@ public enum HomeOptions {
   }
 }
 
+/// What the user typed or chose on Home's cards, for one printer and family. A nil choice
+/// shows the value read, or the default.
+public struct HomeForm: Equatable, Sendable {
+  public var ip = "", mask = "", gateway = ""
+  public var dhcp: Bool?
+  /// On/off choices by control.
+  public var switches: [HomeControl: Bool] = [:]
+  public var characterSet: HomeCharacterSet?
+  /// An index into ``HomeOptions/widths(for:)``.
+  public var widthIndex: Int?
+  public var density: Int?
+
+  public init() {}
+
+  /// Forget the choice for a control, so it shows the value read.
+  mutating func clear(_ control: HomeControl) {
+    switch control {
+    case .beeper, .cutBeep, .chineseMode, .autoCut: switches[control] = nil
+    case .characterSet: characterSet = nil
+    case .paperWidth: widthIndex = nil
+    case .density: density = nil
+    default: break
+    }
+  }
+}
+
 /// Why Home cannot build a request.
 public enum HomeProblem: Error, Equatable, Sendable {
   /// The value depends on settings that must be read from the printer first.
@@ -232,6 +258,10 @@ public enum HomeProblem: Error, Equatable, Sendable {
   case invalidAddress(String)
   /// The family has no command for this control.
   case notOffered
+  /// Another write may have changed the values a packet would carry unchanged.
+  case readAgain
+  /// The printer did not report the new address at that address.
+  case addressNotConfirmed
 }
 
 /// G80's software DIP switches that Home changes, by bit (`DIP.switches`).
@@ -261,18 +291,34 @@ public struct HomeReadings: Equatable, Sendable {
   public var values: Parameters
   /// The fields with a known value.
   public var fields: Set<Parameter>
+  /// Each group's change count (``PrinterDispatch/changeCount(_:)``) just before it was read.
+  public var changes: [SettingsGroup: UInt64]
 
-  public init(key: DestinationKey, values: Parameters = Parameters(), fields: Set<Parameter> = []) {
+  public init(key: DestinationKey, values: Parameters = Parameters(), fields: Set<Parameter> = [],
+              changes: [SettingsGroup: UInt64] = [:]) {
     self.key = key
     self.values = values
     self.fields = fields
+    self.changes = changes
   }
 
-  /// Merge a read: the fields it answered replace the old values.
-  mutating func merge(_ read: FieldsRead) {
+  /// Merge a read: the fields it answered replace the old values. `counts` are the change
+  /// counts taken just before the read ran.
+  mutating func merge(_ read: FieldsRead, counts: [SettingsGroup: UInt64]) {
     for field in read.fields { values.copy(field, from: read.values) }
     fields.formUnion(read.fields)
     fields.subtract(read.rejected)
+    if !read.fields.isDisjoint(with: [.dip, .bits]) { changes[.dip] = counts[.dip] }
+    if read.fields.contains(.beep) { changes[.cutBeep] = counts[.cutBeep] }
+  }
+
+  /// The group a request's packet carries whole, if any.
+  static func group(of request: HomeRequest) -> SettingsGroup? {
+    switch request {
+    case .beeper, .chineseMode, .autoCut: return .dip
+    case .cutBeep: return .cutBeep
+    default: return nil
+    }
   }
 
   public var ip: String? { fields.contains(.ip) ? values.ip : nil }
@@ -369,15 +415,18 @@ public enum HomeCommands {
       guard let dip = readings?.dip else { throw HomeProblem.readFirst }
       let bit = request.control == .beeper ? HomeDIP.beeper
         : request.control == .chineseMode ? HomeDIP.prohibitChinese : HomeDIP.cutter
-      let packet = try HomeDIP.setting(bit, on: on, in: dip).packet()
-      return .labeled([packet], detail: HomeText.switchDetail(request.control, on: on))
+      let written = HomeDIP.setting(bit, on: on, in: dip)
+      return .labeled([try written.packet()], detail: HomeText.dipDetail(request.control, on: on, from: dip, to: written))
     case .cutBeep(let on):
       // G076–G078: CutBeep.packet with the duration and count as read.
       guard var beep = readings?.cutBeep, beep.duration >= 0, beep.count >= 0 else { throw HomeProblem.readFirst }
+      let was = beep.enabled
       beep.enabled = on ? 1 : 0
       // The packet also carries the duration and count: shown as the printer receives them.
       let written = beep.written
-      let detail = HomeText.switchDetail(.cutBeep, on: on) + "\n"
+      let state = { (value: Int) in L(value == 1 ? "On" : "Off") }
+      let change = was == beep.enabled || was < 0 ? state(beep.enabled) : state(was) + " → " + state(beep.enabled)
+      let detail = HomeText.detail(.cutBeep, change) + "\n"
         + [String(format: L("%@: %@"), L("Duration"), String(written.duration)),
            String(format: L("%@: %@"), L("Beep count"), String(written.count))].joined(separator: " · ")
       return .labeled([try beep.packet()], detail: detail)
@@ -475,6 +524,18 @@ enum HomeText {
 
   static func switchDetail(_ control: HomeControl, on: Bool) -> String {
     detail(control, L(on ? "On" : "Off"))
+  }
+
+  /// A software DIP write: the change, then everything the packet carries, the baud and
+  /// every switch, with the one that changes marked.
+  static func dipDetail(_ control: HomeControl, on: Bool, from old: DIP, to new: DIP) -> String {
+    var lines = [switchDetail(control, on: on), String(format: L("%@: %@"), L("Baud"), String(DIP.bauds[new.baud]))]
+    for (bit, item) in DIP.switches.enumerated() {
+      let label = { (dip: DIP) in L(dip.checked & (1 << bit) != 0 ? item.on : item.off) }
+      let value = label(old) == label(new) ? label(new) : label(old) + " → " + label(new)
+      lines.append(String(format: L("%@: %@"), L(item.name), value))
+    }
+    return lines.joined(separator: "\n")
   }
 
   static func addressDetail(ip: String, mask: String?, gateway: String) -> String {

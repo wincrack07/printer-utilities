@@ -34,6 +34,7 @@ final class ScriptedG80: @unchecked Sendable {
             self[.width] = [UInt8(index)]
         }
         if data.count == 11, data.prefix(4) == Data([0x1F, 0x1B, 0x1F, 0xA1]) { self[.bits] = [data[10]] }
+        if data.count == 11, data.prefix(7) == Data([0x1F, 0x1B, 0x1F, 0x91, 0, 0x49, 0x50]) { self[.ip] = Array(data.suffix(4)) }
         return nil
     }
 }
@@ -134,7 +135,7 @@ final class HomeTests: XCTestCase {
 
     // MARK: Which family
 
-    func testUnknownPrinterIsAskedOnceAndRemembered() {
+    func testUnknownPrinterIsAskedOnceAndRemembered() throws {
         let defaults = temporaryDefaults()
         let app = makeApp(Wire(), tool: nil, defaults: defaults)
         app.updateSettings { $0.port = .net; $0.printerIP = "127.0.0.1" }
@@ -144,8 +145,11 @@ final class HomeTests: XCTestCase {
         app.home.setFamily(.g80)
         XCTAssertEqual(app.home.family, .g80)
 
-        let again = makeApp(Wire(), tool: nil, defaults: defaults)
-        again.updateSettings { $0.port = .net; $0.printerIP = "127.0.0.1" }
+        // Launched again on that printer.
+        let url = temporarySettingsURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try iniData(port: .net, ip: "127.0.0.1").write(to: url)
+        let again = makeApp(Wire(), tool: nil, defaults: defaults, settingsURL: url)
         XCTAssertEqual(again.home.family, .g80, "remembered for that printer")
         again.updateSettings { $0.printerIP = "127.0.0.2" }
         XCTAssertNil(again.home.family, "another printer is asked again")
@@ -304,7 +308,8 @@ final class HomeTests: XCTestCase {
         let width = try XCTUnwrap(app.home.prepare(.paperWidth(1)))
         XCTAssertEqual(width.confirmationDetail, "Paper width: 80 mm")
         XCTAssertEqual(width.confirmationDestination, "GP-G80 · G80-001 · USB")
-        XCTAssertEqual(app.home.prepare(.beeper(false))?.confirmationDetail, "Beeper: Off")
+        XCTAssertEqual(app.home.prepare(.beeper(false))?.confirmationDetail.map { String($0.prefix(23)) },
+                       "Beeper: Off\nBaud: 9600\n")
         XCTAssertEqual(app.home.prepare(.characterSet(HomeCharacterSet.all[0]))?.confirmationDetail,
                        "Character set: Spanish / Western Europe")
         XCTAssertEqual(app.home.prepare(.address(ip: "192.0.2.60", mask: "", gateway: "192.0.2.1"))?.confirmationDetail,

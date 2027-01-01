@@ -7,7 +7,7 @@ and POS Printer Test are unchanged and sit under **Advanced** in the sidebar.
 
 Views: `Apps/PrinterUtilities/Home/`. Model: `Sources/PrinterUtilitiesModel/Home/`
 (`HomeJobs.swift` maps jobs to commands, `HomeModel.swift` runs them). Tests:
-`HomeTests`, `HomeCatalogTests` in `Tests/PrinterUtilitiesModelTests`.
+`HomeTests`, `HomeSafetyTests`, `HomeCatalogTests` in `Tests/PrinterUtilitiesModelTests`.
 
 ## Printer family
 
@@ -15,10 +15,24 @@ Home sends G80 Utility's commands to a G80 and POS Printer Test's commands to an
 receipt printer. The family is chosen in this order:
 
 1. The choice the user made for this printer, kept in the `HomePrinterFamilies` default,
-   keyed by `usb:VID:PID:serial`, `tcp:host` or `serial:path`.
+   keyed by `usb:VID:PID:serial`, `usb:VID:PID:location`, `tcp:host` or `serial:path`.
 2. For USB, the existing tool suggestion (`ToolSuggestion.tool(for:)`).
-3. Otherwise Home asks once: **Gainscha G80** or **Other receipt printer**. No card is shown
+3. Otherwise Home asks: **Gainscha G80** or **Other receipt printer**. No card is shown
    until the user answers. The **Printer type** picker changes the choice later.
+
+A USB serial number tells printers apart, so its choice always applies. A network address,
+a serial port and a USB printer without a serial number can belong to another printer
+later: a DHCP address is reused, another printer goes on the same cable or USB port. For
+those the remembered choice applies only while it is settled:
+
+- the printer the app was launched with (the address, port or first USB attach in
+  Printer.ini);
+- a printer the user chose a family for in this run (for USB without a serial number, that
+  one attach: plugged in again, it is asked again);
+- the address a printer was followed to after **Set** (see below).
+
+Changing the printer IP or the serial port forgets what was settled for the old one. An
+unsettled identity with a remembered choice asks again; with none, USB uses the suggestion.
 
 ## Jobs and commands
 
@@ -83,6 +97,10 @@ page, density, width, DIP mode, software DIP values, cut beeper). It runs as an 
 leaves G80 Utility's Parameter Setting form untouched. The DIP controls need a read showing
 software DIP mode and a known baud rate; with hardware DIP they show **DIP switches**.
 
+What the user typed or chose on the cards is kept in `HomeModel.form` for one printer and
+family, and starts over when either changes. A choice gives way when a new read changes the
+value it was made against.
+
 ## Writes
 
 Each write is a `PrinterOperation` accepted by `PrinterDispatch.acceptSelected`:
@@ -98,6 +116,32 @@ time it runs, and that check runs again before each packet: a G80 fixed address 
 setters, and if the printer changes after the first, Home says “1 of 2 steps sent” instead
 of success.
 
+### Values written whole
+
+Two G80 controls write a packet that also carries values Home did not change:
+
+| Group | Controls | The packet also carries |
+|---|---|---|
+| Software DIP (`DIP.packet`) | Beeper, Chinese characters, Automatic cut | the baud and the other five switches |
+| Cut beep (`CutBeep.packet`) | Beep on cut | the duration and the count |
+
+Those values come from the last read, so:
+
+- `PrinterDispatch` counts, per group, every admitted write that may have changed it
+  (`changeCount`). Reads, cuts, tests, counters, logos and packets for another known setting
+  count for none; a DIP packet counts for the DIP, a cut beep packet for the cut beep; bytes
+  the app cannot classify (POS sends, the console, firmware, Factory Default, other bytes) count
+  for both. A write to any printer counts, because the app cannot tell whether a network
+  address and a USB attach are the same printer.
+- Each reading records the counts taken just before it ran. A control refuses to build its
+  packet when its group changed since, with **Settings may have changed since the last
+  read. Read again.** The operation carries the count it was built from, and `admit` refuses
+  it with the same message if another write lands while the confirmation is open.
+- The confirmation lists everything the packet carries, the change marked with “→”: for the
+  DIP the baud and all six switches, for the cut beep on/off, duration and count.
+
+The other controls write one value each and need no read.
+
 **Find printers** sends from the interface chosen in POS Printer Test's Local IP, captured
 at the click, and is refused if that interface is gone.
 
@@ -106,5 +150,13 @@ or says what it still reports. A POS setting shows **Sent. This printer cannot r
 setting back.**
 
 Changing the address of a printer reached over the network tells the user, before the
-confirmation, where the printer will answer. After success the connection bar follows the new
-address, and the family choice moves with it.
+confirmation, where the printer will answer. Once the bytes are sent, Home checks before the
+connection bar follows:
+
+- G80: reads the IP at the new address (`G80Command.verifyAddress`, port 9100), up to three
+  times a second apart; the printer must report that address.
+- POS: opens and closes a connection at the new address (`connectTest`), writing nothing.
+
+If the check fails, the bar stays on the old address and the card says so. If it passes, the
+bar follows and the family choice moves with it, settled. If another family is remembered
+for the new address, that choice is kept and Home asks.

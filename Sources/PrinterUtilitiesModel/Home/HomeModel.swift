@@ -38,10 +38,12 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
   public let operation: PrinterOperation
   /// The read-back, accepted with the write for the same printer.
   public let readBack: PrinterOperation?
-  /// A new network address the bar follows once the printer received it.
+  /// A new network address the bar follows once the printer answers there.
   public let follow: String?
   /// The printer's identity when it was accepted.
   let identity: String
+  /// The command set it was built with.
+  let family: Tool
 
   public var id: UInt64 { operation.id }
   public var confirmationDetail: String? { operation.confirmationDetail }
@@ -72,6 +74,26 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
   @Published public private(set) var searching = false
   /// The family chosen for each printer identity.
   @Published private var families: [String: String]
+  /// What the user typed or chose, for the printer and family in ``formOwner``.
+  @Published public var form = HomeForm()
+  private var formOwner: FormOwner?
+  /// Weak identities (a network address, a serial port, a USB printer without a serial
+  /// number) whose remembered family applies: the printer the app was launched with, one
+  /// the user chose a family for, or the address a printer was followed to.
+  @Published private var settled: Set<String> = []
+  /// The printer IP and serial port last seen: changing either forgets what was settled for it.
+  private var lastHost: String
+  private var lastSerialPath: String
+  /// The USB location the app was launched with, until the first USB printer resolves.
+  private var launchUSB: String?
+  /// How often, and how far apart, a G80 is asked at its new address.
+  var verifyAttempts = 3
+  var verifyDelay: Duration = .seconds(1)
+
+  private struct FormOwner: Equatable {
+    let key: DestinationKey
+    let family: Tool?
+  }
 
   /// The defaults key of the remembered families.
   public static let familiesKey = "HomePrinterFamilies"
@@ -81,6 +103,15 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
     self.defaults = defaults
     self.datagrams = datagrams
     families = defaults.dictionary(forKey: Self.familiesKey) as? [String: String] ?? [:]
+    let settings = app.pos.settings
+    lastHost = settings.printerIP
+    lastSerialPath = settings.serialPath
+    switch settings.port {
+    case .net: settled.insert("tcp:" + settings.printerIP)
+    case .com: settled.insert("serial:" + settings.serialPath)
+    case .usb: launchUSB = settings.usbLocation
+    }
+    formOwner = FormOwner(key: app.dispatch.currentKey, family: family)
   }
 
   // MARK: The printer
@@ -107,21 +138,34 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
   }
 
   /// The command set Home uses for the printer: the one chosen for it, else the tool
-  /// suggestion. Nil means the app cannot tell and asks.
+  /// suggestion. A choice remembered for a weak identity applies only once it is settled,
+  /// since another printer may now answer there. Nil means the app cannot tell and asks.
   public var family: Tool? {
     guard let printer else { return nil }
-    if let chosen = families[printer.identity].flatMap(Tool.init(rawValue:)) { return chosen }
-    return printer.suggested
+    guard let chosen = families[printer.identity].flatMap(Tool.init(rawValue:)) else { return printer.suggested }
+    guard let token = Self.token(printer) else { return chosen }
+    return settled.contains(token) ? chosen : nil
+  }
+
+  /// What a weak identity resolves to exactly: the address, the port, or the USB attach.
+  /// Nil for a USB printer with a serial number, which tells printers apart by itself.
+  private static func token(_ printer: HomePrinter) -> String? {
+    guard case .usb(let usb)? = printer.key.address else { return printer.identity }
+    if let serial = usb.serialNumber, !serial.isEmpty { return nil }
+    return printer.identity + "#" + String(describing: usb.sessionID) + "/" + String(describing: usb.registryEntryID)
   }
 
   /// Remember the command set for the printer selected now.
   public func setFamily(_ family: Tool) {
     guard let printer else { return }
-    guard families[printer.identity] != family.rawValue else { return }
-    families[printer.identity] = family.rawValue
-    defaults.set(families, forKey: Self.familiesKey)
-    readings = nil
-    messages = [:]
+    if let token = Self.token(printer) { settled.insert(token) }
+    if families[printer.identity] != family.rawValue {
+      families[printer.identity] = family.rawValue
+      defaults.set(families, forKey: Self.familiesKey)
+      readings = nil
+      messages = [:]
+    }
+    syncForm()
   }
 
   /// The controls the family has commands for.
@@ -146,12 +190,62 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
   /// Whether a Home write or read may start: nothing else holds or waits for the printer.
   public var idle: Bool { !app.targetLocked && !reading && running.isEmpty }
 
-  /// The bar may point at another printer: what was read or reported belongs to the old one.
+  /// The bar may point at another printer: what was read, reported or typed belongs to the
+  /// old one, and a new address or port may be another printer.
   func destinationMayHaveChanged() {
-    guard let readings, readings.key != app.dispatch.currentKey else { return }
+    let settings = app.pos.settings
+    if settings.printerIP != lastHost {
+      lastHost = settings.printerIP
+      settled = settled.filter { !$0.hasPrefix("tcp:") || $0 == "tcp:" + lastHost }
+    }
+    if settings.serialPath != lastSerialPath {
+      lastSerialPath = settings.serialPath
+      settled = settled.filter { !$0.hasPrefix("serial:") || $0 == "serial:" + lastSerialPath }
+    }
+    let key = app.dispatch.currentKey
+    if let location = launchUSB {
+      if key.kind != .usb {
+        launchUSB = nil
+      } else if case .usb(let usb)? = key.address {
+        launchUSB = nil
+        if location.isEmpty || usb.id == location, let printer, let token = Self.token(printer) { settled.insert(token) }
+      }
+    }
+    syncForm()
+    guard let readings, readings.key != key else { return }
     self.readings = nil
     messages = [:]
     status = nil
+  }
+
+  /// Start the form over when the printer or its family changes.
+  private func syncForm() {
+    let owner = FormOwner(key: app.dispatch.currentKey, family: family)
+    guard owner != formOwner else { return }
+    formOwner = owner
+    form = HomeForm()
+  }
+
+  // MARK: Choices
+
+  /// The on/off choice shown for a switch: the one made, else the value read.
+  public func choice(_ control: HomeControl) -> Bool? { form.switches[control] ?? isOn(control) }
+
+  /// The character set shown: the one chosen, else the one read, else the first.
+  public var chosenCharacterSet: HomeCharacterSet { form.characterSet ?? characterSet ?? HomeCharacterSet.all[0] }
+
+  /// The paper width shown: the one chosen, else the one read, else the widest.
+  public var chosenWidth: Int {
+    let widths = HomeOptions.widths(for: family ?? .pos)
+    if let index = form.widthIndex, widths.indices.contains(index) { return index }
+    return value(.paperWidth).flatMap(widths.firstIndex) ?? widths.count - 1
+  }
+
+  /// The density shown: the one chosen, else the one read, else 5, within the family's range.
+  public var chosenDensity: Int {
+    let levels = HomeOptions.densities(for: family ?? .pos)
+    let level = form.density ?? value(.density).flatMap(Int.init) ?? 5
+    return min(max(level, levels.lowerBound), levels.upperBound)
   }
 
   // MARK: Values
@@ -199,21 +293,38 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
     }
     reading = true
     defer { reading = false }
+    let counts = changeCounts()
     if let error = await app.g80.outcome(of: operation) {
       status = .failure(Self.message(for: error))
       return
     }
-    merge(for: operation)
+    merge(for: operation, counts: counts)
     if let read = app.g80.fieldsRead, !read.rejected.isEmpty {
       status = .failure(L("Some values were not understood. Check that the printer type is right."))
     }
   }
 
-  private func merge(for operation: PrinterOperation) {
+  /// Each group's change count now, taken just before a read runs: a write admitted after
+  /// this makes the values read stale.
+  private func changeCounts() -> [SettingsGroup: UInt64] {
+    Dictionary(uniqueKeysWithValues: SettingsGroup.allCases.map { ($0, app.dispatch.changeCount($0)) })
+  }
+
+  private func merge(for operation: PrinterOperation, counts: [SettingsGroup: UInt64]) {
     guard let read = app.g80.fieldsRead, read.key == operation.key, read.key == app.dispatch.currentKey else { return }
+    let shown = HomeControl.allCases.map(value)
     var updated = current ?? HomeReadings(key: read.key)
-    updated.merge(read)
+    updated.merge(read, counts: counts)
     readings = updated
+    // A choice for a value that changed gives way to the new reading.
+    for (control, before) in zip(HomeControl.allCases, shown) where value(control) != before { form.clear(control) }
+    if form.ip.isEmpty, let ip = updated.ip { form.ip = ip }
+    if form.gateway.isEmpty, let gateway = updated.gateway { form.gateway = gateway }
+  }
+
+  /// Whether no write may have changed a group since it was read.
+  private func fresh(_ group: SettingsGroup) -> Bool {
+    current?.changes[group] == app.dispatch.changeCount(group)
   }
 
   // MARK: Writing
@@ -233,22 +344,28 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
       switch family {
       case .g80:
         let command = try HomeCommands.g80(request, readings: current)
-        let write = try accept(.g80(command), detail: command.detail)
+        // A packet that carries a whole group is built from a reading no write could have changed.
+        var basedOn: [SettingsGroup: UInt64] = [:]
+        if let group = HomeReadings.group(of: request) {
+          guard fresh(group), let count = current?.changes[group] else { throw HomeProblem.readAgain }
+          basedOn[group] = count
+        }
+        let write = try accept(.g80(command), detail: command.detail, basedOn: basedOn)
         var readBack: PrinterOperation?
         // After a new network address the old one no longer answers: nothing is read back.
         if follow == nil, let fields = HomeCommands.readBack(request) {
           readBack = try accept(.g80(.readFields(Parameters.request(fields))), detail: nil)
         }
         return HomeOperation(request: request, operation: write, readBack: readBack, follow: follow,
-                             identity: printer?.identity ?? "")
+                             identity: printer?.identity ?? "", family: family)
       case .pos:
         let (steps, detail) = try HomeCommands.pos(request)
-        let effect: POSEffect = follow.flatMap(IPv4Octets.init).map(POSEffect.printerIP) ?? .none
-        let payload = POSPayload(steps: steps, success: nil, effect: effect)
+        // The bar follows a new address only once the printer answers there (``run(_:)``).
+        let payload = POSPayload(steps: steps, success: nil, effect: .none)
         let write = try app.dispatch.acceptSelected(.pos(payload), owner: .pos, detail: detail,
                                                     route: app.dispatch.posRoute)
         return HomeOperation(request: request, operation: write, readBack: nil, follow: follow,
-                             identity: printer?.identity ?? "")
+                             identity: printer?.identity ?? "", family: family)
       }
     } catch {
       messages[job] = .failure(Self.message(for: error))
@@ -256,8 +373,10 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
     }
   }
 
-  private func accept(_ command: PrinterCommand, detail: String?) throws -> PrinterOperation {
-    try app.dispatch.acceptSelected(command, owner: .g80, detail: detail, route: app.dispatch.g80Route)
+  private func accept(_ command: PrinterCommand, detail: String?, basedOn: [SettingsGroup: UInt64] = [:]) throws
+    -> PrinterOperation
+  {
+    try app.dispatch.acceptSelected(command, owner: .g80, detail: detail, basedOn: basedOn, route: app.dispatch.g80Route)
   }
 
   /// Run an accepted request, then read the value back when the family can, and report.
@@ -283,11 +402,26 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
       return
     }
     if let ip = home.follow {
-      // The printer now answers at the new address: the bar follows, as Set New IP does,
-      // and the printer keeps the command set chosen for it.
-      if let family = families[home.identity] {
-        families["tcp:" + ip] = family
+      var old = ""
+      if case .network(let host)? = home.operation.key?.address { old = host }
+      guard await answers(at: ip, after: home) else {
+        messages[job] = .failure(String(
+          format: L("Sent, but the printer did not answer at %1$@. Still using %2$@. Turn it off and on, then use Find."),
+          ip, old))
+        return
+      }
+      // The printer answers at the new address: the bar follows, and the printer keeps its
+      // command set there, unless another printer's choice is remembered for that address.
+      let identity = "tcp:" + ip
+      switch families[identity] {
+      case nil:
+        families[identity] = home.family.rawValue
         defaults.set(families, forKey: Self.familiesKey)
+        settled.insert(identity)
+      case home.family.rawValue?:
+        settled.insert(identity)
+      default:
+        break
       }
       if app.pos.settings.printerIP != ip { app.pos.settings.printerIP = ip }
       messages[job] = .success(String(format: L("Sent. Now using %@."), ip))
@@ -298,11 +432,12 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
                                ? L("Sent. This printer cannot report the setting back.") : L("Sent."))
       return
     }
+    let counts = changeCounts()
     if let error = await app.g80.outcome(of: readBack) {
       messages[job] = .failure(L("Sent, but reading it back failed.") + " " + Self.message(for: error))
       return
     }
-    merge(for: readBack)
+    merge(for: readBack, counts: counts)
     let control = home.request.control
     let reported = value(control) ?? "—"
     messages[job] = confirms(home.request)
@@ -321,6 +456,29 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
     case .paperWidth(let index): return readings.widthIndex == index
     case .density(let level): return readings.density == level
     default: return true
+    }
+  }
+
+  /// Whether the printer answers at the address it was just sent, before the bar follows:
+  /// a G80 must report that address there; a POS printer must accept a connection.
+  private func answers(at ip: String, after home: HomeOperation) async -> Bool {
+    switch home.family {
+    case .pos:
+      return await app.dispatch.connectTest(host: ip, timeout: .seconds(app.pos.settings.connectTimeout))
+    case .g80:
+      guard let verify = try? app.dispatch.acceptExplicit(
+        .g80(.verifyAddress(ip)), owner: .g80, destination: .tcp(host: ip, port: 9100, connectTimeout: .seconds(2)),
+        name: ip, detail: nil, accepted: home.operation.accepted, since: home.operation.session)
+      else { return false }
+      for attempt in 1...max(1, verifyAttempts) {
+        let failure = await app.g80.outcome(of: verify)
+        guard let failure else { return true }
+        // It answered with another address, or the bar moved: asking again cannot help.
+        if case HomeProblem.addressNotConfirmed = failure { return false }
+        if failure is OperationRefused { return false }
+        if attempt < verifyAttempts { try? await Task.sleep(for: verifyDelay) }
+      }
+      return false
     }
   }
 
@@ -386,6 +544,8 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
     case HomeProblem.readFirst: return L("Read the printer's settings first.")
     case HomeProblem.invalidAddress(let text): return String(format: L("“%@” is not a valid IPv4 address."), text)
     case HomeProblem.notOffered: return L("This printer has no command for this.")
+    case HomeProblem.readAgain: return L("Settings may have changed since the last read. Read again.")
+    case HomeProblem.addressNotConfirmed: return L("The printer did not report the new address.")
     case OperationRefused.noPrinter, G80Error.target: return L("No printer is selected. Choose one in the bar above.")
     case OperationRefused.destinationChanged, OperationRefused.windowClosed:
       return L("The printer changed before this was sent. Nothing was sent. Try again.")

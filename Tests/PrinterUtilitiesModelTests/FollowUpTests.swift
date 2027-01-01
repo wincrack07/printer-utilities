@@ -69,14 +69,9 @@ final class FollowUpTests: XCTestCase {
         let app = makeApp(wire)
         app.updateSettings { $0.port = .net; $0.printerIP = "127.0.0.1" }
         app.pos.status = "Earlier status"
-        var opens = 0
-        let lock = NSLock()
+        let opens = OpenCount()
         wire.openHook = { _ in
-            let count = lock.withLock { () -> Int in
-                opens += 1
-                return opens
-            }
-            if count == 2 { await barrier.wait() }
+            if opens.next() == 2 { await barrier.wait() }
         }
         let operation = try XCTUnwrap(app.pos.prepare([Data([0x31]), Data([0x32]), Data([0x33])]))
         let run = Task { await app.pos.run(operation) }
@@ -145,5 +140,19 @@ final class FollowUpTests: XCTestCase {
         ping.stop()
         XCTAssertEqual(pinged.events.first, "127.0.0.10")
         XCTAssertTrue(ping.lines.allSatisfy { !$0.contains("000") }, "\(ping.lines)")
+    }
+}
+
+/// A thread-safe count.
+private final class OpenCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    /// Count one more and return the new total.
+    func next() -> Int {
+        lock.withLock {
+            value += 1
+            return value
+        }
     }
 }
