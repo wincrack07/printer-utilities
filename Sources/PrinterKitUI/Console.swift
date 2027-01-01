@@ -1,107 +1,47 @@
 import SwiftUI
 import PrinterKit
 
-private struct PrinterDestinationKey: EnvironmentKey {
-    static let defaultValue: String? = nil
-}
-
-private struct PrinterDestinationPinKey: EnvironmentKey {
-    static let defaultValue: (@MainActor @Sendable () -> (any Sendable)?)? = nil
-}
-
-extension EnvironmentValues {
-    /// The printer the surrounding controls send to, named in every confirmation.
-    public var printerDestination: String? {
-        get { self[PrinterDestinationKey.self] }
-        set { self[PrinterDestinationKey.self] = newValue }
-    }
-
-    /// Captures the destination when a confirmation opens. The value is the app's own; the
-    /// confirmed action runs with it in ``PrinterDestinationPin/current``.
-    public var printerDestinationPin: (@MainActor @Sendable () -> (any Sendable)?)? {
-        get { self[PrinterDestinationPinKey.self] }
-        set { self[PrinterDestinationPinKey.self] = newValue }
-    }
-}
-
-/// The destination a confirmation captured when it opened, available to the confirmed action
-/// and to every model call it makes in the same task.
-public enum PrinterDestinationPin {
-    /// The captured destination, or nil outside a confirmed action.
-    @TaskLocal public static var current: (any Sendable)?
-}
-
-/// What a confirmation shows and runs, fixed when it opens.
-public struct PrinterOperation {
+/// What a confirmation shows, read from the very operation it runs: the alert cannot name
+/// one value or printer and send another.
+public protocol PrinterConfirmable {
     /// The values written, if any. Never a secret.
-    public let detail: String?
+    var confirmationDetail: String? { get }
     /// The printer the operation goes to.
-    public let destination: String?
-    /// The work, with the values and destination above.
-    public let run: @MainActor () async -> Void
+    var confirmationDestination: String? { get }
+}
 
-    /// An operation whose values and destination were fixed by the caller.
-    public init(detail: String? = nil, destination: String?, run: @escaping @MainActor () async -> Void) {
-        self.detail = detail
-        self.destination = destination
-        self.run = run
-    }
-
+extension PrinterConfirmable {
     /// The alert's message: the values, then the printer.
-    public var message: String {
-        [detail, destination].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+    public var confirmationMessage: String {
+        [confirmationDetail, confirmationDestination].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }
 
 /// A destructive action that requires confirmation and cannot run twice concurrently.
 /// Supply already localized labels for the action and confirmation question. When the
-/// button is clicked, an immutable ``PrinterOperation`` is taken: the alert shows its values
-/// and destination, and confirming runs exactly that operation.
-public struct ConfirmedPrinterButton: View {
+/// button is clicked, `prepare` takes an immutable operation: the alert shows its values and
+/// destination, and confirming hands exactly that operation to `perform`.
+public struct ConfirmedPrinterButton<Operation: PrinterConfirmable>: View {
     private let label: String
     private let question: String
-    private let prepare: (@MainActor () -> PrinterOperation?)?
-    private let detail: String?
-    private let action: (@MainActor () async -> Void)?
-    @State private var pending: PrinterOperation?
+    private let prepare: @MainActor () -> Operation?
+    private let perform: @MainActor (Operation) async -> Void
+    @State private var pending: Operation?
     @State private var running = false
-    @Environment(\.printerDestination) private var destination
-    @Environment(\.printerDestinationPin) private var pin
 
-    /// The action runs on the main actor and may await transport operations. `detail` names
-    /// the value being written. When the alert opens, the detail, the environment's
-    /// destination and its ``EnvironmentValues/printerDestinationPin`` are captured; the
-    /// action runs with that pin in ``PrinterDestinationPin/current``.
-    public init(_ label: String, question: String, detail: String? = nil, action: @escaping @MainActor () async -> Void) {
-        self.label = label
-        self.question = question
-        self.detail = detail
-        self.action = action
-        prepare = nil
-    }
-
-    /// `prepare` runs when the button is clicked and fixes the operation's values and
-    /// destination; nil opens no alert (prepare reports why).
-    public init(_ label: String, question: String, prepare: @escaping @MainActor () -> PrinterOperation?) {
+    /// `prepare` runs when the button is clicked and fixes the operation; nil opens no alert
+    /// (prepare reports why). `perform` runs the operation the alert showed.
+    public init(_ label: String, question: String, prepare: @escaping @MainActor () -> Operation?,
+                perform: @escaping @MainActor (Operation) async -> Void) {
         self.label = label
         self.question = question
         self.prepare = prepare
-        detail = nil
-        action = nil
-    }
-
-    private func snapshot() -> PrinterOperation? {
-        if let prepare { return prepare() }
-        guard let action else { return nil }
-        let captured = pin?()
-        return PrinterOperation(detail: detail, destination: destination) {
-            await PrinterDestinationPin.$current.withValue(captured) { await action() }
-        }
+        self.perform = perform
     }
 
     /// Confirmation alert and progress state.
     public var body: some View {
-        Button { pending = snapshot() } label: {
+        Button { pending = prepare() } label: {
             HStack {
                 if running { ProgressView().controlSize(.small) }
                 Text(verbatim: label)
@@ -114,15 +54,29 @@ public struct ConfirmedPrinterButton: View {
             Button(role: .destructive) {
                 guard !running else { return }
                 running = true
+                let perform = self.perform
                 Task { @MainActor in
                     defer { running = false }
-                    await operation.run()
+                    await perform(operation)
                 }
             } label: { Text(verbatim: label) }
         } message: { operation in
-            Text(verbatim: operation.message)
+            Text(verbatim: operation.confirmationMessage)
         }
     }
+}
+
+/// A console write prepared for one connection of a ``PrinterConnection``.
+public struct ConsoleWrite: PrinterConfirmable, Sendable {
+    /// The bytes, fixed when the alert opened.
+    public let data: Data
+    /// The connection they were prepared for.
+    public let connection: UInt64
+    /// The connection's endpoint then.
+    public let endpoint: String?
+
+    public var confirmationDetail: String? { data.hexString }
+    public var confirmationDestination: String? { endpoint }
 }
 
 /// Scrollable, selectable wire log that follows the latest event.
@@ -161,14 +115,21 @@ public struct TrafficLogView: View {
 }
 
 /// Hex editor, explicit read/send controls and traffic log.
-public struct HexConsole: View {
+public struct HexConsole<Operation: PrinterConfirmable>: View {
     @ObservedObject private var session: PrinterConnection
     @State private var input = ""
     private let mode: HexCodec.Mode
-    /// Use strictG80 to accept only ASCII spaces and complete byte pairs.
-    public init(_ session: PrinterConnection, mode: HexCodec.Mode = .lenient) {
+    private let prepare: @MainActor (Data) -> Operation?
+    private let perform: @MainActor (Operation) async -> Void
+
+    /// Use strictG80 to accept only ASCII spaces and complete byte pairs. `prepare` fixes a
+    /// send's operation when its alert opens; `perform` runs it.
+    public init(_ session: PrinterConnection, mode: HexCodec.Mode = .lenient,
+                prepare: @escaping @MainActor (Data) -> Operation?, perform: @escaping @MainActor (Operation) async -> Void) {
         self.session = session
         self.mode = mode
+        self.prepare = prepare
+        self.perform = perform
     }
 
     /// The editor never sends on return or on connection.
@@ -183,20 +144,20 @@ public struct HexConsole: View {
             HStack {
                 Text(verbatim: "HEX").font(.headline)
                 Spacer()
-                Button { Task { await session.perform() } } label: { Text("Read", bundle: .module) }
+                Button { Task { await session.read() } } label: { Text("Read", bundle: .module) }
                     .disabled(session.transport == nil || session.busy)
                 ConfirmedPrinterButton(String(localized: "Send", bundle: .module),
                                        question: String(localized: "Send these bytes to the printer?", bundle: .module)) {
-                    // The bytes are fixed when the alert opens and shown in it.
+                    // The bytes and the connection are fixed when the alert opens and shown in it.
                     let data: Data
                     do { data = try HexCodec.parse(input, mode: mode) } catch {
                         session.log.append(.error, Data(), note: error.localizedDescription)
                         return nil
                     }
                     guard !data.isEmpty else { return nil }
-                    return PrinterOperation(detail: data.hexString, destination: session.transport?.endpoint.displayName) {
-                        await session.perform(data)
-                    }
+                    return prepare(data)
+                } perform: { operation in
+                    await perform(operation)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(session.transport == nil || session.busy || input.isEmpty)
@@ -206,6 +167,19 @@ public struct HexConsole: View {
                 .frame(minHeight: 70, idealHeight: 96, maxHeight: 140)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .accessibilityLabel(Text(verbatim: "HEX"))
+        }
+    }
+}
+
+extension HexConsole where Operation == ConsoleWrite {
+    /// A console that writes to `session` directly: each send is fixed to the connection open
+    /// when its alert opened and refused on any other.
+    public init(_ session: PrinterConnection, mode: HexCodec.Mode = .lenient) {
+        self.init(session, mode: mode) { data in
+            guard session.state == .connected else { return nil }
+            return ConsoleWrite(data: data, connection: session.connectionID, endpoint: session.transport?.endpoint.displayName)
+        } perform: { write in
+            await session.write(write.data, connection: write.connection)
         }
     }
 }

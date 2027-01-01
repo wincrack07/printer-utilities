@@ -13,20 +13,20 @@ enum G80Tabs {
   ]
 }
 
+/// A G80 action that asks first. `prepare` accepts the operation when the alert opens; the
+/// alert shows its values and printer, and confirming runs exactly that operation.
 struct Confirm: View {
+  @EnvironmentObject var m: Model
   let title: String
   var question: String?
-  /// The value written, shown in the alert.
-  var detail: String?
-  let action: @MainActor () -> Void
-  init(_ title: String, _ question: String? = nil, detail: String? = nil, action: @escaping @MainActor () -> Void) {
+  let prepare: @MainActor () -> PrinterOperation?
+  init(_ title: String, _ question: String? = nil, prepare: @escaping @MainActor () -> PrinterOperation?) {
     self.title = title
     self.question = question
-    self.detail = detail
-    self.action = action
+    self.prepare = prepare
   }
   var body: some View {
-    ConfirmedPrinterButton(L(title), question: question.map(L) ?? ask(L(title)), detail: detail) { action() }
+    ConfirmedPrinterButton(L(title), question: question.map(L) ?? ask(L(title)), prepare: prepare) { m.run($0) }
   }
 }
 
@@ -109,9 +109,9 @@ struct G80Header: View {
         }
         Confirm(
           "Test interfaces", "Test checked interfaces, then feed and cut on the selected printer?"
-        ) { m.testInterfaces() }
+        ) { m.prepare(.interfaceTest(m.tests)) }
         Spacer()
-        Confirm("Restart printer") { m.restart() }
+        Confirm("Restart printer") { m.prepare(.restart) }
       }
     }
   }
@@ -124,7 +124,7 @@ struct IdentityRow: View {
       Text("SN")
       TextField(L("Serial number"), text: $m.serial).frame(minWidth: 105, maxWidth: 220)
       Button(L("Read")) { m.identify() }.accessibilityLabel(L("Read information"))
-      Confirm("Set SN", detail: m.serial) { m.writeSerial() }.disabled(m.serial.isEmpty)
+      Confirm("Set SN") { m.prepareSerial() }.disabled(m.serial.isEmpty)
       if !m.model.isEmpty { Text(verbatim: m.model).lineLimit(1).textSelection(.enabled) }
     }
   }
@@ -139,8 +139,8 @@ struct TransferPanel: View {
         Button(L("Clear")) { m.editor = "" }  // G029
         Toggle("HEX", isOn: Binding(get: { m.hex }, set: m.toggleHex))
         Spacer()
-        Confirm("Print", "Feed one line?") { m.run { try await $0.send([G80.line]) } }
-        Confirm("Send", "Send the editor contents?") { m.run { try await $0.send([m.transfer()]) } }
+        Confirm("Print", "Feed one line?") { m.prepare(.send([G80.line])) }
+        Confirm("Send", "Send the editor contents?") { m.prepareTransfer() }
           .buttonStyle(.borderedProminent)
       }.disabled(m.timing)
       TextEditor(text: $m.editor)
@@ -156,9 +156,7 @@ struct TransferPanel: View {
         if m.repeating {
           Button(L("Stop sending")) { m.toggleTimer(send: true) }
         } else {
-          Confirm("Timed send", "Send the current editor contents repeatedly?") {
-            m.toggleTimer(send: true)
-          }
+          Confirm("Timed send", "Send the current editor contents repeatedly?") { m.prepareTimedSend() }
         }
       }
     }.padding(18)

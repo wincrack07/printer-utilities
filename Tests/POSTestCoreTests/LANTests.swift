@@ -138,51 +138,38 @@ final class LANTests: XCTestCase {
         let mock = MockTransport()
         let factory = RecordingFactory(mock: mock)
         let link = POSLink(factory: factory.factory)
-        try await LANTools.setNewIP(IPv4Octets(192, 168, 1, 99), port: .net, printerIP: IPv4Octets(192, 168, 1, 50),
-                                    localAddresses: ["192.168.1.10"], link: link)
+        let command = LANTools.setNewIPCommand(IPv4Octets(192, 168, 1, 99), port: .net)
+        try LANTools.checkSubnet(printer: IPv4Octets(192, 168, 1, 50), localAddresses: ["192.168.1.10"])
+        try await link.send(command, to: .net(host: "192.168.1.50", port: NetMonitor.port, connectTimeout: .seconds(1)))
         XCTAssertEqual(factory.targets, [.net(host: "192.168.1.50", port: 4000, connectTimeout: .seconds(1))])
         let writes = await mock.writes
         XCTAssertEqual(writes, [POSCommand.setIP(IPv4Octets(192, 168, 1, 99))])
     }
 
-    func testSetNewIPReportsSubnetMismatch() async throws {
-        let factory = RecordingFactory(mock: MockTransport())
-        let link = POSLink(factory: factory.factory)
-        do {
-            try await LANTools.setNewIP(IPv4Octets(10, 0, 0, 2), port: .net, printerIP: IPv4Octets(192, 168, 123, 100),
-                                        localAddresses: ["10.0.0.7"], link: link)
-            XCTFail("expected mismatch")
-        } catch {
-            XCTAssertEqual(error as? POSError, .subnetMismatch(local: "10.0.0.7", printer: "192.168.123.100"))
+    func testSetNewIPReportsSubnetMismatch() throws {
+        XCTAssertThrowsError(try LANTools.checkSubnet(printer: IPv4Octets(192, 168, 123, 100), localAddresses: ["10.0.0.7"])) {
+            XCTAssertEqual($0 as? POSError, .subnetMismatch(local: "10.0.0.7", printer: "192.168.123.100"))
         }
-        XCTAssertTrue(factory.targets.isEmpty)
-        try await LANTools.setNewIP(IPv4Octets(10, 0, 0, 2), port: .net, printerIP: IPv4Octets(192, 168, 123, 100),
-                                    localAddresses: ["10.0.0.7"], ignoreSubnet: true, link: link)
-        XCTAssertEqual(factory.targets.count, 1)
+        XCTAssertNoThrow(try LANTools.checkSubnet(printer: IPv4Octets(192, 168, 123, 100), localAddresses: ["10.0.0.7"],
+                                                  ignoreSubnet: true))
+        XCTAssertNoThrow(try LANTools.checkSubnet(printer: IPv4Octets(10, 0, 0, 100), localAddresses: ["10.0.0.7"]))
     }
 
     func testSetNewIPAndNewIDOverPort() async throws {
         let mock = MockTransport()
         let factory = RecordingFactory(mock: mock)
         let link = POSLink(factory: factory.factory)
-        await link.setTarget(.usb(locationID: nil, interfaceNumber: nil))
-        try await LANTools.setNewIP(IPv4Octets(1, 2, 3, 4), port: .usb, printerIP: IPv4Octets(9, 9, 9, 9), localAddresses: [],
-                                    link: link)
-        try await LANTools.newID(IPv4Octets(5, 6, 7, 8), port: .usb, printerIP: IPv4Octets(9, 9, 9, 9), link: link)
+        let usb = POSTarget.usb(locationID: nil, interfaceNumber: nil)
+        try await link.send(LANTools.setNewIPCommand(IPv4Octets(1, 2, 3, 4), port: .usb), to: usb)
+        try await link.send(LANTools.newIDCommand(IPv4Octets(5, 6, 7, 8), port: .usb), to: usb)
         let writes = await mock.writes
         XCTAssertEqual(writes, [POSCommand.setIPOverPort(IPv4Octets(1, 2, 3, 4)), POSCommand.newIDOverPort(IPv4Octets(5, 6, 7, 8))])
-        XCTAssertEqual(factory.targets, [.usb(locationID: nil, interfaceNumber: nil)])
+        XCTAssertEqual(factory.targets, [usb])
         await link.close()
     }
 
     func testNewIDOverNET() async throws {
-        let mock = MockTransport()
-        let factory = RecordingFactory(mock: mock)
-        try await LANTools.newID(IPv4Octets(0, 0, 0, 7), port: .net, printerIP: IPv4Octets(10, 1, 1, 1),
-                                 link: POSLink(factory: factory.factory))
-        XCTAssertEqual(factory.targets, [.net(host: "10.1.1.1", port: 4000, connectTimeout: .seconds(1))])
-        let writes = await mock.writes
-        XCTAssertEqual(writes, [Data([0x1F, 0x1B, 0x1F, 0x33, 0, 0, 0, 7, 0])])
+        XCTAssertEqual(LANTools.newIDCommand(IPv4Octets(0, 0, 0, 7), port: .net), Data([0x1F, 0x1B, 0x1F, 0x33, 0, 0, 0, 7, 0]))
     }
 
     func testPingLoop() async {

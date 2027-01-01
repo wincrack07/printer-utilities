@@ -37,7 +37,7 @@ public final class USBAutoDetect: ObservableObject {
     /// Selected printer ID, ``anyPrinter``, or nil.
     @Published public private(set) var selectedID: String?
     /// Connection type of the shared bar. The user may change it freely.
-    @Published public var kind: TransportKind
+    @Published public var kind: TransportKind { didSet { if kind != oldValue { didChange() } } }
     /// The tool shown.
     @Published public private(set) var tool: Tool
     /// True once the user picked a tool in this session.
@@ -49,6 +49,9 @@ public final class USBAutoDetect: ObservableObject {
     public var isOperationRunning: @MainActor () -> Bool = { false }
     /// Called when the selected printer disappears, to stop work that depends on it.
     public var onRemoved: @MainActor (USBPrinter) -> Void = { _ in }
+    /// Called synchronously after the list, the selection or the connection type changed,
+    /// once the new values are stored.
+    public var didChange: @MainActor () -> Void = {}
 
     private var started = false
     private var lost: USBPrinter?
@@ -76,6 +79,7 @@ public final class USBAutoDetect: ObservableObject {
     public func select(_ id: String?) {
         selectedID = id
         lost = nil
+        didChange()
     }
 
     /// The user picked a tool. Automatic suggestions stop for this session.
@@ -86,6 +90,7 @@ public final class USBAutoDetect: ObservableObject {
 
     /// Process one snapshot.
     public func apply(_ list: [USBPrinter]) {
+        defer { didChange() }
         let old = printers
         let added = list.filter { !old.contains($0) }
         let removed = old.filter { !list.contains($0) }

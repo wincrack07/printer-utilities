@@ -60,12 +60,9 @@ struct AutoIPSheet: View {
                         model.report(POSError.noDeviceSelected)
                         return nil
                     }
-                    guard let save = model.prepareAutoIPSave(device: device, ip: ip, mask: mask, gateway: gateway, dhcp: dhcp)
-                    else { return nil }
-                    let exchange = exchange()
-                    return PrinterOperation(detail: save.detail, destination: save.destination) {
-                        await model.autoIPSave(save, exchange: exchange)
-                    }
+                    return model.prepareAutoIPSave(device: device, ip: ip, mask: mask, gateway: gateway, dhcp: dhcp)
+                } perform: { operation in
+                    await model.autoIPSave(operation)
                 }
                 .disabled(selected == nil)
             }

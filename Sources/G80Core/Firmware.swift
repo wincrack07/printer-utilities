@@ -151,7 +151,7 @@ public actor Updater {
   private let outputSize: Int
   private let delay: @Sendable (Duration) async throws -> Void
   /// Provide both descriptor sizes, including the report ID.
-  public init(
+  package init(
     _ transport: any PrinterTransport, inputSize: Int, outputSize: Int,
     delay: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) {

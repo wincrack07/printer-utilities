@@ -19,42 +19,24 @@ public enum POSTarget: Equatable, Sendable {
 /// Creates a transport for a target. Tests substitute a ``MockTransport``.
 public typealias POSTransportFactory = @Sendable (POSTarget) -> any PrinterTransport
 
-/// The generation of the shared destination. The app advances it on the main actor the
-/// moment the user changes the printer; ``POSLink`` compares it after a request's turn comes.
-public final class POSTargetGeneration: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: UInt64 = 0
+/// One command's destination, fixed when the command was accepted, and the check that
+/// decides, when its turn comes, whether it may still be sent.
+package struct POSRequest: Sendable {
+    /// Where the bytes go. The link opens exactly this target; it never follows a later
+    /// selection.
+    package let target: POSTarget
+    /// Runs once the request's turn in the queue comes, before the held port is reused or a
+    /// transport is opened. Throwing refuses the request: nothing is opened or written.
+    package let admit: @Sendable () async throws -> Void
 
-    /// Generation zero.
-    public init() {}
-
-    /// The current generation.
-    public var current: UInt64 { lock.withLock { value } }
-
-    /// Start a new generation: requests accepted under earlier ones become stale.
-    @discardableResult
-    public func advance() -> UInt64 { lock.withLock { value += 1; return value } }
-}
-
-/// One command's destination, fixed when the command is accepted.
-public struct POSRequest: Equatable, Sendable {
-    /// Where the bytes go.
-    public let target: POSTarget
-    /// The shared destination's generation at acceptance, or nil for an explicit destination
-    /// that does not follow the connection bar (Auto Set IP Test Print, the admin port).
-    public let generation: UInt64?
-
-    /// A request for `target`, valid while the shared generation stays `generation`.
-    public init(target: POSTarget, generation: UInt64?) {
+    /// A request for `target`, sent only if `admit` returns when its turn comes.
+    package init(target: POSTarget, admit: @escaping @Sendable () async throws -> Void) {
         self.target = target
-        self.generation = generation
+        self.admit = admit
     }
-
-    /// A temporary destination that does not follow the connection bar.
-    public static func explicit(_ target: POSTarget) -> POSRequest { POSRequest(target: target, generation: nil) }
 }
 
-/// Why ``POSLink`` refused a request. Nothing was sent.
+/// Why a request was refused. Nothing was sent.
 public enum POSLinkError: Error, Equatable, Sendable {
     /// The printer selection changed after the command was accepted.
     case staleTarget
@@ -68,13 +50,12 @@ public enum POSLinkError: Error, Equatable, Sendable {
 ///
 /// Every `send` call runs alone and in call order: its steps, pauses, transport open and close
 /// are never interleaved with another call's (AutoSend ticks, sheets, the main window and
-/// one-off sends to a temporary destination share one queue). Target changes, ``close()`` and
-/// the idle close wait for their turn in the same queue, so the port is never closed under a
-/// send or between queued sends.
+/// one-off sends to a temporary destination share one queue). ``close()`` and the idle close
+/// wait for their turn in the same queue, so the port is never closed under a send or between
+/// queued sends.
 ///
-/// A ``POSRequest`` carries the destination fixed when its command was accepted. When its
-/// turn comes, the link compares the request's generation with ``targetGeneration``
-/// atomically and refuses a stale request with ``POSLinkError/staleTarget``.
+/// There is no "current target": every call names its destination in a ``POSRequest``, and
+/// the request's own check runs when its turn comes, before anything is opened or written.
 public actor POSLink {
     /// Factory used by the app: PrinterKit's serial, USB and TCP transports.
     public static let systemFactory: POSTransportFactory = { target in
@@ -90,29 +71,23 @@ public actor POSLink {
     private let factory: POSTransportFactory
     private let log: TrafficLog?
     private let idleClose: Duration
-    private var target: POSTarget?
     private var open: (any PrinterTransport)?
     private var openTarget: POSTarget?
     private var generation = 0
-    /// The shared destination's generation, advanced by the app when the printer changes.
-    public nonisolated let targetGeneration = POSTargetGeneration()
     private var locked = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     /// - Parameters:
     ///   - idleClose: idle time after which a COM/USB port is closed.
-    public init(factory: @escaping POSTransportFactory = POSLink.systemFactory, log: TrafficLog? = nil,
+    package init(factory: @escaping POSTransportFactory = POSLink.systemFactory, log: TrafficLog? = nil,
                 idleClose: Duration = .seconds(5)) {
         self.factory = factory
         self.log = log
         self.idleClose = idleClose
     }
 
-    /// The current target.
-    public var currentTarget: POSTarget? { target }
-
     /// Number of calls running or waiting in the queue.
-    public var queuedCalls: Int { (locked ? 1 : 0) + waiters.count }
+    package var queuedCalls: Int { (locked ? 1 : 0) + waiters.count }
 
     /// Wait for the queue, first come first served.
     private func acquire() async {
@@ -128,17 +103,8 @@ public actor POSLink {
         if waiters.isEmpty { locked = false } else { waiters.removeFirst().resume() }
     }
 
-    /// Select another target; an open port is closed first.
-    public func setTarget(_ newTarget: POSTarget?) async {
-        await acquire()
-        defer { release() }
-        guard newTarget != target else { return }
-        await closePort()
-        target = newTarget
-    }
-
     /// Close an open COM/USB port after the queued sends.
-    public func close() async {
+    package func close() async {
         await acquire()
         defer { release() }
         await closePort()
@@ -174,25 +140,11 @@ public actor POSLink {
         return link
     }
 
-    /// Send steps in order to the current target, honouring each pause. Returns the number of
-    /// bytes written. Waits for earlier calls to finish first.
+    /// Send steps to the request's destination, in order and honouring each pause, once
+    /// earlier calls finish. When its turn comes the request's ``POSRequest/admit`` runs
+    /// first; if it throws, nothing is opened or written. Returns the number of bytes written.
     @discardableResult
-    public func send(_ steps: [POSStep], options: WriteOptions = WriteOptions(timeout: .seconds(30))) async throws -> Int {
-        await acquire()
-        generation += 1
-        defer {
-            scheduleIdleClose()
-            release()
-        }
-        guard let target else { throw TransportError.notOpen }
-        return try await write(steps, to: target, options: options)
-    }
-
-    /// Send steps to the request's destination once earlier calls finish. Refuses the request
-    /// with ``POSLinkError/staleTarget``, sending nothing, when the shared destination changed
-    /// after it was accepted.
-    @discardableResult
-    public func send(_ steps: [POSStep], to request: POSRequest,
+    package func send(_ steps: [POSStep], to request: POSRequest,
                      options: WriteOptions = WriteOptions(timeout: .seconds(30))) async throws -> Int {
         await acquire()
         generation += 1
@@ -200,14 +152,8 @@ public actor POSLink {
             scheduleIdleClose()
             release()
         }
-        if let accepted = request.generation, accepted != targetGeneration.current { throw POSLinkError.staleTarget }
+        try await request.admit()
         return try await write(steps, to: request.target, options: options)
-    }
-
-    /// One write on its own connection to a temporary destination (Auto Set IP Test Print,
-    /// the admin port 4000), queued like every other send.
-    public func sendOnce(_ data: Data, to target: POSTarget) async throws {
-        try await send([POSStep(data)], to: .explicit(target))
     }
 
     private func write(_ steps: [POSStep], to target: POSTarget, options: WriteOptions) async throws -> Int {
@@ -236,14 +182,6 @@ public actor POSLink {
         return total
     }
 
-    /// Send several writes without pauses.
-    @discardableResult
-    public func send(_ writes: [Data]) async throws -> Int { try await send(writes.steps) }
-
-    /// Send one write.
-    @discardableResult
-    public func send(_ data: Data) async throws -> Int { try await send([POSStep(data)]) }
-
     private func scheduleIdleClose() {
         guard open != nil else { return }
         let expected = generation
@@ -260,19 +198,5 @@ public actor POSLink {
         locked = true
         defer { release() }
         await closePort()
-    }
-
-    /// One write on its own connection to another target, outside any queue. The app uses the
-    /// queued ``sendOnce(_:to:)`` instead.
-    public static func sendOnce(_ data: Data, to target: POSTarget, factory: POSTransportFactory = POSLink.systemFactory,
-                                log: TrafficLog? = nil) async throws {
-        let link = factory(target)
-        if let log { await link.setTrafficLog(log) }
-        try await link.open()
-        do { try await link.write(data) } catch {
-            await link.close()
-            throw error
-        }
-        await link.close()
     }
 }

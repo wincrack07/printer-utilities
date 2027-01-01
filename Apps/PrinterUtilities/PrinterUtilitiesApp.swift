@@ -42,7 +42,7 @@ struct PrinterUtilitiesApp: App {
     }
 
     Window("Advanced", id: "advanced") {
-      DestinationScope(app: app) { AdvancedView().environmentObject(app.pos) }
+      AdvancedView().environmentObject(app.pos)
     }
     .defaultSize(width: 700, height: 820)
 

@@ -41,8 +41,6 @@ struct RootView: View {
       }
       .padding(16)
       .frame(minWidth: 1010, minHeight: console ? 780 : 640)
-      .environment(\.printerDestination, app.destinationName)
-      .environment(\.printerDestinationPin) { [app] in app.destinationPin() }
     }
     .navigationTitle(app.detect.tool == .g80 ? L("G80 Utility") : L("POS Printer Test"))
     .background(WindowCloseGuard(blocked: app.g80.flashing))
@@ -52,17 +50,6 @@ struct RootView: View {
       if Launch.console == nil { UserDefaults.standard.set(value, forKey: "showConsole") }
     }
     .onDisappear { app.windowClosed() }
-  }
-}
-
-/// Names the shared bar's printer in every confirmation inside `content`.
-struct DestinationScope<Content: View>: View {
-  @ObservedObject var app: AppModel
-  @ViewBuilder var content: Content
-
-  var body: some View {
-    content.environment(\.printerDestination, app.destinationName)
-      .environment(\.printerDestinationPin) { [app] in app.destinationPin() }
   }
 }
 

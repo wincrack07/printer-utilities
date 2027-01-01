@@ -31,15 +31,15 @@ final class LinkQueueTests: XCTestCase {
     func testAutoSendTickWaitsForMultiStepLogoDownload() async throws {
         let (factory, made) = makeFactory()
         let link = POSLink(factory: factory.factory, idleClose: .milliseconds(20))
-        await link.setTarget(.usb(locationID: nil, interfaceNumber: nil))
+        let usb = POSTarget.usb(locationID: nil, interfaceNumber: nil)
         let steps = try POSLogo.fsqMultiDownload(images)
         XCTAssertEqual(steps.count, 4)
         XCTAssertTrue(steps.dropFirst().allSatisfy { $0.pause == .milliseconds(200) })
 
-        let download = Task { try await link.send(steps) }
+        let download = Task { try await link.send(steps, to: usb) }
         try await waitUntil { (await made.items.first?.writes.count ?? 0) >= 2 }
         let auto = Task {
-            await AutoSend.run(cycleMilliseconds: 1, payload: self.tick, limit: 3, send: { try await link.send($0) })
+            await AutoSend.run(cycleMilliseconds: 1, payload: self.tick, limit: 3, send: { try await link.send($0, to: usb) })
         }
         // The first tick is queued behind the download, which is still in its first 200 ms pause.
         try await waitUntil { await link.queuedCalls == 2 }
@@ -64,13 +64,15 @@ final class LinkQueueTests: XCTestCase {
     func testIdleCloseNeverFiresBetweenQueuedSends() async throws {
         let (factory, made) = makeFactory()
         let link = POSLink(factory: factory.factory, idleClose: .milliseconds(10))
-        await link.setTarget(.serial(path: "/dev/null-test", configuration: SerialConfiguration()))
+        let serial = POSTarget.serial(path: "/dev/null-test", configuration: SerialConfiguration())
         // The first send arms a 10 ms idle timer; the second waits through two 60 ms pauses.
-        let first = Task { try await link.send([POSStep(Data([1]), pause: .milliseconds(60)), POSStep(Data([2]), pause: .milliseconds(60))]) }
+        let first = Task {
+            try await link.send([POSStep(Data([1]), pause: .milliseconds(60)), POSStep(Data([2]), pause: .milliseconds(60))], to: serial)
+        }
         try await waitUntil { (await made.items.first?.writes.count ?? 0) >= 1 }
-        let second = Task { try await link.send([POSStep(Data([3]), pause: .milliseconds(60)), POSStep(Data([4]))]) }
+        let second = Task { try await link.send([POSStep(Data([3]), pause: .milliseconds(60)), POSStep(Data([4]))], to: serial) }
         try await waitUntil { await link.queuedCalls == 2 }
-        let third = Task { try await link.send(Data([5])) }
+        let third = Task { try await link.send(Data([5]), to: serial) }
         _ = try await first.value
         _ = try await second.value
         _ = try await third.value
@@ -85,14 +87,13 @@ final class LinkQueueTests: XCTestCase {
         XCTAssertFalse(open)
     }
 
-    func testTargetChangeWaitsForRunningSend() async throws {
+    func testCloseWaitsForRunningSend() async throws {
         let (factory, made) = makeFactory()
         let link = POSLink(factory: factory.factory)
-        await link.setTarget(.usb(locationID: nil, interfaceNumber: nil))
         let steps = try POSLogo.fsqMultiDownload(images)
-        let download = Task { try await link.send(steps) }
+        let download = Task { try await link.send(steps, to: .usb(locationID: nil, interfaceNumber: nil)) }
         try await waitUntil { (await made.items.first?.writes.count ?? 0) >= 1 }
-        await link.setTarget(nil)
+        await link.close()
         _ = try await download.value
         let mock = try XCTUnwrap(made.items.first)
         let writes = await mock.writes
@@ -105,10 +106,10 @@ final class LinkQueueTests: XCTestCase {
     func testCancelledQueuedSendWritesNothing() async throws {
         let (factory, made) = makeFactory()
         let link = POSLink(factory: factory.factory)
-        await link.setTarget(.usb(locationID: nil, interfaceNumber: nil))
-        let long = Task { try await link.send([POSStep(Data([1]), pause: .milliseconds(80)), POSStep(Data([2]))]) }
+        let usb = POSTarget.usb(locationID: nil, interfaceNumber: nil)
+        let long = Task { try await link.send([POSStep(Data([1]), pause: .milliseconds(80)), POSStep(Data([2]))], to: usb) }
         try await waitUntil { (await made.items.first?.writes.count ?? 0) >= 1 }
-        let queued = Task { try await link.send(Data([9])) }
+        let queued = Task { try await link.send(Data([9]), to: usb) }
         try await waitUntil { await link.queuedCalls == 2 }
         queued.cancel()
         _ = try await long.value
@@ -124,23 +125,27 @@ final class LinkQueueTests: XCTestCase {
     }
     // MARK: Requests carry their own destination
 
-    /// A request keeps the destination it was accepted for, and the link refuses it, with
-    /// nothing sent, when the shared target changed while it waited in the queue.
-    func testQueuedRequestIsRefusedWhenTheTargetChangedWhileItWaited() async throws {
+    /// A request keeps the destination it was accepted for, and the link runs its check when
+    /// its turn comes: a refusal there sends nothing and opens nothing.
+    func testQueuedRequestIsRefusedWhenItsCheckFailsAtItsTurn() async throws {
         let (factory, made) = makeFactory()
         let link = POSLink(factory: factory.factory)
         let a = POSTarget.net(host: "10.0.0.1", port: 9100, connectTimeout: .seconds(1))
         let b = POSTarget.net(host: "10.0.0.2", port: 9100, connectTimeout: .seconds(1))
         let usb = POSTarget.usb(locationID: 0x0110_0000, interfaceNumber: 0, sessionID: 7)
-        let first = POSRequest(target: usb, generation: link.targetGeneration.current)
-        let long = Task { try await link.send([POSStep(Data([1]), pause: .milliseconds(80)), POSStep(Data([2]))], to: first) }
+        let selection = Collector<String>()
+        selection.append("A")
+        let checked = { @Sendable (name: String) in
+            POSRequest(target: name == "A" ? a : b) {
+                guard selection.items.last == name else { throw POSLinkError.staleTarget }
+            }
+        }
+        let long = Task { try await link.send([POSStep(Data([1]), pause: .milliseconds(80)), POSStep(Data([2]))], to: usb) }
         try await waitUntil { (await made.items.first?.writes.count ?? 0) >= 1 }
-        let accepted = POSRequest(target: a, generation: link.targetGeneration.current)
-        let queued = Task { try await link.send([POSStep(Data([9]))], to: accepted) }
+        let queued = Task { try await link.send([POSStep(Data([9]))], to: checked("A")) }
         try await waitUntil { await link.queuedCalls == 2 }
         // The user picks another printer while the request waits.
-        link.targetGeneration.advance()
-        await link.setTarget(b)
+        selection.append("B")
         _ = try await long.value
         do {
             _ = try await queued.value
@@ -149,8 +154,7 @@ final class LinkQueueTests: XCTestCase {
             XCTAssertEqual(error as? POSLinkError, .staleTarget)
         }
         XCTAssertEqual(factory.targets, [usb], "nothing was opened for A or B")
-        let fresh = POSRequest(target: b, generation: link.targetGeneration.current)
-        _ = try await link.send([POSStep(Data([5]))], to: fresh)
+        _ = try await link.send([POSStep(Data([5]))], to: checked("B"))
         XCTAssertEqual(factory.targets, [usb, b])
         await link.close()
     }
@@ -171,14 +175,14 @@ final class LinkQueueTests: XCTestCase {
         let usb = POSTarget.usb(locationID: 0x0110_0000, interfaceNumber: 0)
         let steps = try POSLogo.fsqMultiDownload(images)
         let download = Task {
-            let n = try await link.send(steps, to: POSRequest(target: usb, generation: link.targetGeneration.current))
+            let n = try await link.send(steps, to: usb)
             wire.append("download done")
             return n
         }
         try await waitUntil { (await lock.withLock { made["\(usb)"] }?.writes.count ?? 0) >= 2 }
         let temporary = POSTarget.net(host: "127.0.0.1", port: 9100, connectTimeout: .seconds(1))
         let test = Task {
-            try await link.sendOnce(Data("TEST".utf8), to: temporary)
+            try await link.send(Data("TEST".utf8), to: temporary)
             wire.append("test print done")
         }
         try await waitUntil { await link.queuedCalls == 2 }
@@ -201,8 +205,8 @@ final class LinkQueueTests: XCTestCase {
         let link = POSLink(factory: factory.factory)
         let usb = POSTarget.usb(locationID: 1, interfaceNumber: 0)
         let net = POSTarget.net(host: "10.0.0.9", port: 9100, connectTimeout: .seconds(1))
-        _ = try await link.send([POSStep(Data([1]))], to: .explicit(usb))
-        _ = try await link.send([POSStep(Data([2]))], to: .explicit(net))
+        _ = try await link.send([POSStep(Data([1]))], to: usb)
+        _ = try await link.send([POSStep(Data([2]))], to: net)
         XCTAssertEqual(factory.targets, [usb, net])
         let usbWrites = await made.items[0].writes
         let netWrites = await made.items[1].writes

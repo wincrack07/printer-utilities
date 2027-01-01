@@ -27,9 +27,10 @@ public enum POSSheet: Identifiable, Hashable {
 
 /// State of the POS Printer Test tool, shared by its main view, Advanced and Net Monitor windows.
 ///
-/// Every command fixes its destination when it is accepted: a ``POSRequest`` holds the
-/// resolved target and the generation of the shared printer selection. ``POSLink`` refuses
-/// the request, sending nothing, if the selection changed while it waited.
+/// Every command is a ``PrinterOperation`` accepted when it is clicked, or when its
+/// confirmation opens: the destination and the exact bytes are fixed then. The dispatch
+/// refuses it, sending nothing, if the printer selection changed or the window closed
+/// while it waited.
 @MainActor public final class POSAppModel: ObservableObject {
     @Published public var settings: POSSettings { didSet { settingsChanged(oldValue) } }
     @Published public var tabs = [ContentBuffer(text: POSSamples.welcomeText.replacingOccurrences(of: "\r\n", with: "\n")),
@@ -48,8 +49,6 @@ public enum POSSheet: Identifiable, Hashable {
     @Published public var status = ""
     @Published public var mainSheet: POSSheet?
     @Published public var advancedSheet: POSSheet?
-    /// The shared bar's USB choice: a printer ID, ``USBAutoDetect/anyPrinter`` or nil.
-    @Published public var usbSelection: String? { didSet { if usbSelection != oldValue { retarget() } } }
     @Published public var localAddresses: [IPv4Interface] = []
     @Published public var localIP = ""
     @Published public var newIP = ""
@@ -60,7 +59,8 @@ public enum POSSheet: Identifiable, Hashable {
     @Published public var lastError: String?
 
     public let log: TrafficLog
-    public let link: POSLink
+    /// Accepts and checks every write.
+    public let dispatch: PrinterDispatch
     /// Net Monitor, kept here so closing the main window stops it.
     public let netMonitor: NetMonitorModel
     /// Ping's echo loop.
@@ -69,97 +69,34 @@ public enum POSSheet: Identifiable, Hashable {
     /// starts no network or printer I/O by itself.
     private var launchSheet: POSSheet?
     /// Every send to the selected port runs through this gate.
-    public let gate: PortGate
-    /// Resolves the shared USB choice to one present printer; ``USBAutoDetect/anyPrinter``
-    /// picks one. Set by ``AppModel``.
-    public var resolveUSB: @MainActor () -> USBPrinter? = { nil }
+    public var gate: PortGate { dispatch.gate }
     /// Whether work runs or waits on the current printer, so Port Settings may not change it.
     /// Set by ``AppModel``.
     public var isTargetLocked: @MainActor () -> Bool = { false }
     /// Called after every committed change of ``settings``, with the stored value. Set by
     /// ``AppModel``, which copies the bar's settings from it.
     public var settingsCommitted: @MainActor (POSSettings) -> Void = { _ in }
-    private let factory: POSTransportFactory
     private var autoSendTask: Task<Void, Never>?
     private var autoSendStopReason: String?
     private let settingsURL: URL
-    private var selection: Selection?
 
-    /// What the user selected and, for a chosen USB printer, the attach it resolves to. A
-    /// change starts a new generation, so another device on the same port is a new printer.
-    private enum Selection: Equatable {
-        case usb(String?, USBPrinter?)
-        case other(POSTarget?)
-    }
-
-    public init(log: TrafficLog, gate: PortGate, settingsURL: URL = POSSettings.defaultURL, launchSheet: POSSheet? = nil,
-                factory: @escaping POSTransportFactory = POSLink.systemFactory,
-                pinger: @escaping LANTools.Pinger = LANTools.icmpPinger) {
+    init(log: TrafficLog, dispatch: PrinterDispatch, settingsURL: URL = POSSettings.defaultURL, launchSheet: POSSheet? = nil,
+         pinger: @escaping LANTools.Pinger = LANTools.icmpPinger) {
         self.log = log
-        self.gate = gate
+        self.dispatch = dispatch
         self.settingsURL = settingsURL
-        self.factory = factory
         settings = POSSettings.load(from: settingsURL)
-        link = POSLink(factory: factory, log: log)
-        netMonitor = NetMonitorModel(factory: factory, log: log)
+        netMonitor = NetMonitorModel(dispatch: dispatch)
         ping = PingModel(pinger: pinger)
         mainSheet = launchSheet
         self.launchSheet = launchSheet
-        let link = self.link
-        // Another owner's work closes the port POS keeps open between sends.
-        gate.setReleaser(.pos) { await link.close() }
-        retarget()
     }
 
     // MARK: Settings
 
-    /// Where a command accepted now would go. USB follows the live shared selection only, and
-    /// ``USBAutoDetect/anyPrinter`` resolves to one concrete, present printer (pinned by its
-    /// attach). USB without a selection has no target: nothing is sent to whichever printer
-    /// happens to be first.
-    public var target: POSTarget? {
-        guard settings.port == .usb else { return settings.target }
-        guard usbSelection != nil, let printer = resolveUSB(), printer.hasAttachIdentity else { return nil }
-        return .usb(locationID: printer.locationID, interfaceNumber: printer.interfaceNumber, sessionID: printer.sessionID,
-                    registryEntryID: printer.registryEntryID)
-    }
-
-    /// The destination and selection generation for a command accepted now. Inside a
-    /// confirmed action, the destination its alert captured when it opened.
-    public func request() -> POSRequest? {
-        if let pin = DestinationPin.current { return pin.posRequest }
-        return liveRequest()
-    }
-
-    /// The destination and selection generation of the live selection.
-    public func liveRequest() -> POSRequest? {
-        target.map { POSRequest(target: $0, generation: link.targetGeneration.current) }
-    }
-
-    private var currentSelection: Selection {
-        guard settings.port == .usb else { return .other(settings.target) }
-        let concrete = usbSelection.flatMap { $0 == USBAutoDetect.anyPrinter ? nil : resolveUSB() }
-        return .usb(usbSelection, concrete)
-    }
-
-    /// The USB list changed: a chosen printer may now resolve to another attach.
-    public func printersChanged() { retarget() }
-
-    /// A new printer selection makes queued requests stale and closes the held port.
-    private func retarget() {
-        let now = currentSelection
-        guard now != selection else { return }
-        selection = now
-        link.targetGeneration.advance()
-        let target = self.target
-        let link = self.link
-        Task { await link.setTarget(target) }
-    }
-
     private func settingsChanged(_ old: POSSettings) {
         guard settings != old else { return }
         settingsCommitted(settings)
-        retarget()
         if netMonitor.running, settings.effectiveMonitorIP != netMonitor.host {
             netMonitor.stop(reason: "The monitor IP changed. Monitoring stopped.")
         }
@@ -203,35 +140,79 @@ public enum POSSheet: Identifiable, Hashable {
         if !localAddresses.contains(where: { $0.address == localIP }) { localIP = localAddresses.first?.address ?? "" }
     }
 
-    // MARK: Sending
+    // MARK: Accepting work
 
-    /// Queue a send on the current port and report the outcome in the status line.
-    /// The destination is fixed now; requests made while another send runs wait their turn
-    /// in ``POSLink``'s queue. Returns whether every byte was written.
-    @discardableResult
-    public func send(_ steps: [POSStep], success: String? = nil) async -> Bool {
-        guard let request = request() else {
-            status = L("Select a port first")
-            return false
-        }
-        return await send(steps, to: request, success: success)
+    /// Accept `steps` for the bar's printer now. Nil, with the reason in the status line,
+    /// when no port is usable. `detail` is what the confirmation shows; build it from the
+    /// same values as the bytes.
+    public func prepare(_ steps: [POSStep], detail: String? = nil, success: String? = nil,
+                        effect: POSEffect = .none) -> PrinterOperation? {
+        accept(.pos(POSPayload(steps: steps, success: success, effect: effect)), detail: detail, route: dispatch.posRoute)
     }
 
-    /// Queue a send to a destination fixed earlier.
+    public func prepare(_ data: Data, detail: String? = nil, success: String? = nil, effect: POSEffect = .none) -> PrinterOperation? {
+        prepare([POSStep(data)], detail: detail, success: success, effect: effect)
+    }
+
+    public func prepare(_ writes: [Data], detail: String? = nil, success: String? = nil) -> PrinterOperation? {
+        prepare(writes.steps, detail: detail, success: success)
+    }
+
+    /// Build the bytes now and accept them; build errors are reported and nothing is accepted.
+    public func prepare(detail: String? = nil, success: String? = nil, effect: POSEffect = .none,
+                        _ build: () throws -> [POSStep]) -> PrinterOperation? {
+        do { return prepare(try build(), detail: detail, success: success, effect: effect) } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    private func accept(_ command: PrinterCommand, detail: String?, sensitive: Bool = false,
+                        route: (PrinterAddress) -> PrinterDestination?) -> PrinterOperation? {
+        do { return try dispatch.acceptSelected(command, owner: .pos, detail: detail, sensitive: sensitive, route: route) } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    // MARK: Sending
+
+    /// Run an accepted operation: queued behind the link's other sends, then sent to exactly
+    /// its destination, or refused when the selection changed or the window closed. Returns
+    /// whether every byte was written.
     @discardableResult
-    public func send(_ steps: [POSStep], to request: POSRequest, success: String? = nil) async -> Bool {
+    public func run(_ operation: PrinterOperation) async -> Bool {
+        guard case .pos(let payload) = operation.command else { return false }
         pendingWork += 1
         defer { pendingWork -= 1 }
         do {
-            let link = self.link
+            let dispatch = self.dispatch
             if let other = gate.waitingFor(.pos) { status = GateText.waiting(other) }
-            let bytes = try await gate.run(.pos) { try await link.send(steps, to: request) }
-            status = success ?? String(format: L("Sent %lld bytes"), Int64(bytes))
+            let bytes = try await gate.run(.pos) { try await dispatch.sendPOS(operation) }
+            switch payload.effect {
+            case .none: break
+            case .printerIP(let ip): settings.printerIP = ip.description
+            case .dipSwitch(let model, let value): settings.setDIPSwitch(value, for: model)
+            }
+            status = payload.success ?? String(format: L("Sent %lld bytes"), Int64(bytes))
             return true
         } catch {
             report(error)
             return false
         }
+    }
+
+    /// Accept now, then run in the background: for buttons.
+    public func submit(_ operation: PrinterOperation?) {
+        guard let operation else { return }
+        Task { await run(operation) }
+    }
+
+    /// Accept `steps` now and send them. Returns whether every byte was written.
+    @discardableResult
+    public func send(_ steps: [POSStep], success: String? = nil) async -> Bool {
+        guard let operation = prepare(steps, success: success) else { return false }
+        return await run(operation)
     }
 
     @discardableResult
@@ -242,13 +223,12 @@ public enum POSSheet: Identifiable, Hashable {
     /// Build bytes, reporting build errors without sending.
     @discardableResult
     public func send(success: String? = nil, _ build: () throws -> [POSStep]) async -> Bool {
-        do { return await send(try build(), success: success) } catch {
-            report(error)
-            return false
-        }
+        guard let operation = prepare(success: success, build) else { return false }
+        return await run(operation)
     }
 
     public func report(_ error: Error) {
+        if error as? OperationRefused == .windowClosed { return }
         let text = Self.message(for: error)
         status = text
         log.append(error is GateBusyError ? .info : .error, Data(), note: text)
@@ -256,6 +236,13 @@ public enum POSSheet: Identifiable, Hashable {
 
     public nonisolated static func message(for error: Error) -> String {
         if let error = error as? GateBusyError { return MainActor.assumeIsolated { GateText.refusal(error) } }
+        if let error = error as? OperationRefused {
+            switch error {
+            case .noPrinter: return L("Select a port first")
+            case .destinationChanged, .windowClosed:
+                return L("The printer selection changed before this command was sent. Nothing was sent.")
+            }
+        }
         if error is POSLinkError { return L("The printer selection changed before this command was sent. Nothing was sent.") }
         if error is CancellationError { return TransportError.cancelled.userMessage }
         if let error = error as? TransportError { return error.userMessage }
@@ -286,18 +273,23 @@ public enum POSSheet: Identifiable, Hashable {
 
     // MARK: Main window actions
 
-    public func printContent() async {
+    /// Print the current tab, with the bytes and the printer fixed now.
+    public func preparePrint() -> PrinterOperation? {
         guard !autoSending else {
             status = L("Stop AutoSend first")
-            return
+            return nil
         }
-        do {
+        return prepare {
             let payload = try currentTab.payload(encoding: encoding)
             let stamp = timestamp ? PrintJobBuilder.clockText(Date()) : nil
-            let job = try PrintJobBuilder.job(payload: payload, copies: settings.copies, numbered: numbered,
-                                              timestamp: stamp, encoding: encoding)
-            await send(job)
-        } catch { report(error) }
+            return try PrintJobBuilder.job(payload: payload, copies: settings.copies, numbered: numbered,
+                                           timestamp: stamp, encoding: encoding).steps
+        }
+    }
+
+    public func printContent() async {
+        guard let operation = preparePrint() else { return }
+        await run(operation)
     }
 
     public func toggleHex() {
@@ -310,8 +302,9 @@ public enum POSSheet: Identifiable, Hashable {
         status = ""
     }
 
-    /// Start or stop AutoSend. The destination (and for USB the printer itself) is fixed for
-    /// the whole run; a selection change makes the next tick stale and stops the run.
+    /// Start or stop AutoSend. One operation, accepted now, is sent on every tick: the
+    /// printer and the bytes are fixed for the whole run, and a selection change makes the
+    /// next tick stale and stops the run.
     public func setAutoSend(_ on: Bool) {
         if !on {
             autoSendTask?.cancel()
@@ -323,15 +316,12 @@ public enum POSSheet: Identifiable, Hashable {
             report(error)
             return
         }
-        guard let request = request() else {
-            status = L("Select a port first")
-            return
-        }
+        guard let operation = prepare(payload) else { return }
         autoSending = true
         autoSendStopReason = nil
-        autoSendDevice = settings.port == .usb ? resolveUSB() : nil
+        if case .usb(let printer) = operation.destination { autoSendDevice = printer } else { autoSendDevice = nil }
         autoSendProgress = AutoSend.Progress()
-        let link = self.link
+        let dispatch = self.dispatch
         let cycle = settings.cycle
         let gate = self.gate
         autoSendTask = Task { [weak self] in
@@ -343,8 +333,8 @@ public enum POSSheet: Identifiable, Hashable {
             }
             defer { gate.end(lease) }
             // Each tick waits in the link's queue, so it never lands inside another window's send.
-            let (_, error) = await AutoSend.run(cycleMilliseconds: cycle, payload: payload, send: { data in
-                try await link.send([POSStep(data)], to: request)
+            let (_, error) = await AutoSend.run(cycleMilliseconds: cycle, payload: payload, send: { _ in
+                _ = try await dispatch.sendPOS(operation)
             }, progress: { progress in
                 await MainActor.run {
                     self?.autoSendProgress = progress
@@ -378,22 +368,83 @@ public enum POSSheet: Identifiable, Hashable {
         await task.value
     }
 
-    /// Fix a Set New IP now: the transport, the destination, the requested IP and the
-    /// selection generation. Nil, with the reason in the status line, when it cannot be built.
-    public func prepareNewIP() -> NewIPOperation? {
+    // MARK: Confirmations
+
+    /// DHCP Open or Close. Both commands also carry a fixed fallback address, mask and
+    /// gateway, which the confirmation shows from the very bytes sent.
+    public func prepareDHCP(enabled: Bool) -> PrinterOperation? {
+        let data = POSCommand.dhcp(enabled: enabled)
+        let fallback = Array(data.suffix(12))
+        let addresses = stride(from: 0, to: 12, by: 4).map { i in
+            fallback[i..<(i + 4)].map(String.init).joined(separator: ".")
+        }.joined(separator: " · ")
+        return prepare(data, detail: String(format: L("Fallback: %@"), addresses))
+    }
+
+    /// Net Settings commands built from one snapshot of the sheet's values, so the
+    /// confirmation and the bytes cannot disagree.
+    public func prepareNet(detail: (NetSettings) -> String?, _ build: (NetSettings) throws -> Data) -> PrinterOperation? {
+        let net = settings.net
+        return prepare(detail: detail(net)) { [POSStep(try build(net))] }
+    }
+
+    /// CMD Set: the Wi-Fi command typed now. The confirmation hides credentials.
+    public func prepareWiFiCommand() -> PrinterOperation? {
+        let net = settings.net
+        let encoding = self.encoding
+        return prepare(detail: Self.redacted(wifiCommand: net.command)) { [POSStep(try net.commandSetCommand(encoding: encoding))] }
+    }
+
+    /// A Wi-Fi module command with its credentials hidden: the key of `AT+LAP=ssid,key,…`,
+    /// and every argument of a command whose name mentions a key or password.
+    public nonisolated static func redacted(wifiCommand command: String) -> String {
+        guard let equals = command.firstIndex(of: "=") else { return command }
+        let name = command[..<equals].uppercased()
+        var arguments = command[command.index(after: equals)...].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        if name.hasSuffix("LAP"), arguments.count > 1 {
+            arguments[1] = G80Command.redacted
+        } else if ["KEY", "PSK", "PASS", "PWD"].contains(where: name.contains) {
+            arguments = arguments.map { _ in G80Command.redacted }
+        }
+        return String(command[...equals]) + arguments.joined(separator: ",")
+    }
+
+    /// NV graphics under kc1/kc2: kc2 must be one byte, checked before the confirmation opens,
+    /// which shows the values sent.
+    public func prepareGraphic(kc1: Int, kc2: Int, success: String? = nil,
+                               _ build: (Int, UInt8) throws -> [POSStep]) -> PrinterOperation? {
+        guard let key2 = UInt8(exactly: kc2) else {
+            report(POSError.outOfRange(field: "kc2", value: kc2, range: 0...255))
+            return nil
+        }
+        return prepare(detail: "kc1 \(kc1) · kc2 \(key2)", success: success) { try build(kc1, key2) }
+    }
+
+    // MARK: Network administration
+
+    /// Over NET the admin commands go to the printer IP's admin port; over COM or USB to the
+    /// selected port. The command matches the port the printer resolves to.
+    private func adminRoute(_ port: POSPort) -> (PrinterAddress) -> PrinterDestination? {
+        let timeout = Duration.seconds(settings.connectTimeout)
+        return { [dispatch] address in
+            switch (port, address) {
+            case (.net, .network(let host)):
+                return IPv4Octets(host) == nil ? nil : .tcp(host: host, port: NetMonitor.port, connectTimeout: timeout)
+            case (.usb, .usb), (.com, .serial): return dispatch.posRoute(address)
+            default: return nil
+            }
+        }
+    }
+
+    /// Fix a Set New IP now: the printer, the port and the bytes for the address typed now.
+    /// Nil, with the reason in the status line, when it cannot be built.
+    public func prepareNewIP() -> PrinterOperation? {
         do {
             let ip = try IPv4Octets.parse(newIP)
-            let printer = try IPv4Octets.parse(settings.printerIP)
             let port = settings.port
-            let accepted = request()
-            let portRequest = port == .net ? nil : accepted
-            if port != .net && portRequest == nil {
-                status = L("Select a port first")
-                return nil
-            }
-            return NewIPOperation(port: port, printerIP: printer, request: portRequest, newIP: ip,
-                                  generation: accepted?.generation ?? link.targetGeneration.current,
-                                  connectTimeout: .seconds(settings.connectTimeout))
+            let payload = POSPayload(steps: [POSStep(LANTools.setNewIPCommand(ip, port: port))],
+                                     success: L("Set successful!"), effect: .printerIP(ip))
+            return accept(.pos(payload), detail: ip.description, route: adminRoute(port))
         } catch {
             report(error)
             return nil
@@ -406,51 +457,35 @@ public enum POSSheet: Identifiable, Hashable {
         await setNewIP(operation)
     }
 
-    /// Run a Set New IP fixed earlier. It is refused, sending nothing, when the printer
-    /// selection changed since it was fixed.
-    public func setNewIP(_ operation: NewIPOperation, ignoreSubnet: Bool = false) async {
-        // The generation is the one the request carries, so a confirmed operation is checked
-        // against the selection its alert named.
-        do {
-            let (local, link) = (localAddresses.map(\.address), link)
-            pendingWork += 1
-            defer { pendingWork -= 1 }
-            try await gate.run(.pos) {
-                guard operation.generation == link.targetGeneration.current else { throw POSLinkError.staleTarget }
-                try await LANTools.setNewIP(operation.newIP, port: operation.port, printerIP: operation.printerIP,
-                                            localAddresses: local, ignoreSubnet: ignoreSubnet, link: link,
-                                            portRequest: operation.request, connectTimeout: operation.connectTimeout)
+    /// Run a Set New IP fixed earlier. Over NET, a Mac on another subnet raises the warning
+    /// that Send Anyway answers with this very operation.
+    public func setNewIP(_ operation: PrinterOperation, ignoreSubnet: Bool = false) async {
+        if case .tcp(let host, _, _) = operation.destination, let printer = IPv4Octets(host) {
+            do {
+                try LANTools.checkSubnet(printer: printer, localAddresses: localAddresses.map(\.address),
+                                         ignoreSubnet: ignoreSubnet)
+            } catch {
+                subnetPrompt = SubnetPrompt(operation: operation, message: Self.message(for: error))
+                return
             }
-            settings.printerIP = operation.newIP.description
-            status = L("Set successful!")
-        } catch POSError.subnetMismatch(let local, let printer) {
-            subnetPrompt = SubnetPrompt(
-                operation: operation, message: Self.message(for: POSError.subnetMismatch(local: local, printer: printer)))
-        } catch { report(error) }
+        }
+        await run(operation)
     }
 
-    /// Send Anyway: retry only the operation that raised the subnet warning.
-    public func sendAnyway() async {
-        guard let operation = subnetPrompt?.operation else { return }
-        subnetPrompt = nil
-        await setNewIP(operation, ignoreSubnet: true)
+    /// Send Anyway: retry only the operation that raised this warning.
+    public func sendAnyway(_ prompt: SubnetPrompt) async {
+        if subnetPrompt?.id == prompt.id { subnetPrompt = nil }
+        await setNewIP(prompt.operation, ignoreSubnet: true)
     }
 
     /// Fix a New ID now, like ``prepareNewIP()``.
-    public func prepareNewID() -> NewIPOperation? {
+    public func prepareNewID() -> PrinterOperation? {
         do {
             let id = try IPv4Octets.parse(newID)
-            let printer = try IPv4Octets.parse(settings.printerIP)
             let port = settings.port
-            let accepted = request()
-            let portRequest = port == .net ? nil : accepted
-            if port != .net && portRequest == nil {
-                status = L("Select a port first")
-                return nil
-            }
-            return NewIPOperation(port: port, printerIP: printer, request: portRequest, newIP: id,
-                                  generation: accepted?.generation ?? link.targetGeneration.current,
-                                  connectTimeout: .seconds(settings.connectTimeout))
+            let payload = POSPayload(steps: [POSStep(LANTools.newIDCommand(id, port: port))],
+                                     success: L("Set successful!"), effect: .none)
+            return accept(.pos(payload), detail: id.description, route: adminRoute(port))
         } catch {
             report(error)
             return nil
@@ -460,36 +495,22 @@ public enum POSSheet: Identifiable, Hashable {
     /// New ID with the current values.
     public func setNewID() async {
         guard let operation = prepareNewID() else { return }
-        await setNewID(operation)
-    }
-
-    /// Run a New ID fixed earlier (`newIP` holds the ID). Refused, sending nothing, when the
-    /// printer selection changed since.
-    public func setNewID(_ operation: NewIPOperation) async {
-        do {
-            let link = self.link
-            pendingWork += 1
-            defer { pendingWork -= 1 }
-            try await gate.run(.pos) {
-                guard operation.generation == link.targetGeneration.current else { throw POSLinkError.staleTarget }
-                try await LANTools.newID(operation.newIP, port: operation.port, printerIP: operation.printerIP, link: link,
-                                         portRequest: operation.request, connectTimeout: operation.connectTimeout)
-            }
-            status = L("Set successful!")
-        } catch { report(error) }
+        await run(operation)
     }
 
     /// Fix Auto Set IP's Save now: the device selected in its table is the destination, and
     /// the values typed are what it sends. Nil, with the reason in the status line, when a
     /// value is invalid.
     public func prepareAutoIPSave(device: AutoIPDevice, ip: String, mask: String, gateway: String,
-                                  dhcp: Bool) -> AutoIPSave? {
+                                  dhcp: Bool) -> PrinterOperation? {
         do {
             let (ip, mask, gateway) = (try IPv4Octets.parse(ip), try IPv4Octets.parse(mask), try IPv4Octets.parse(gateway))
             let packet = AutoIP.savePacket(mac: device.mac, ip: ip, mask: mask, gateway: gateway, dhcp: dhcp)
             let addresses = [ip, mask, gateway].map(\.description).joined(separator: " · ")
-            return AutoIPSave(destination: String(format: L("%@ · %@"), device.macText, device.ip.description),
-                              detail: dhcp ? "DHCP" : addresses, packet: packet)
+            return try dispatch.acceptExplicit(
+                .autoIPSave(packet), owner: .pos, destination: .datagram(host: "255.255.255.255", port: AutoIP.port),
+                name: String(format: L("%@ · %@"), device.macText, device.ip.description),
+                detail: dhcp ? "DHCP · " + addresses : addresses)
         } catch {
             report(error)
             return nil
@@ -498,32 +519,40 @@ public enum POSSheet: Identifiable, Hashable {
 
     /// Send a Save fixed earlier, as the original did: a UDP broadcast to port 9000 that only
     /// the device with that MAC applies.
-    public func autoIPSave(_ save: AutoIPSave, exchange: DatagramExchange) async {
+    public func autoIPSave(_ operation: PrinterOperation) async {
+        let interface = localAddresses.first { $0.address == localIP }
+        await autoIPSave(operation, exchange: AutoIP.udpExchange(interface: interface))
+    }
+
+    /// ``autoIPSave(_:)`` over `exchange`.
+    public func autoIPSave(_ operation: PrinterOperation, exchange: DatagramExchange) async {
         do {
-            log.append(.sent, save.packet, note: "UDP 255.255.255.255:9000")
-            try await AutoIP.save(save.packet, exchange: exchange)
+            try await dispatch.sendDatagram(operation, exchange: exchange)
             status = L("Set successful!")
         } catch { report(error) }
     }
 
-    /// Auto Set IP's Test Print: one write to the address typed in the sheet, queued behind
-    /// every other POS send so it never lands inside a multi-step transfer.
+    /// Auto Set IP's Test Print: one write to the address typed in the sheet, accepted now
+    /// and queued behind every other POS send so it never lands inside a multi-step transfer.
     public func autoIPTestPrint(ip: String, chinese: Bool) async {
-        let target = POSTarget.net(host: ip, port: LANTools.printPort, connectTimeout: .seconds(settings.connectTimeout))
-        let link = self.link
-        pendingWork += 1
-        defer { pendingWork -= 1 }
+        let operation: PrinterOperation
         do {
-            try await gate.run(.pos) { try await link.sendOnce(AutoIP.testPrintText(chinese: chinese), to: target) }
-            status = L("Sent")
-        } catch { report(error) }
+            _ = try IPv4Octets.parse(ip)
+            operation = try dispatch.acceptExplicit(
+                .pos(POSPayload(steps: [POSStep(AutoIP.testPrintText(chinese: chinese))], success: L("Sent"), effect: .none)),
+                owner: .pos, destination: .tcp(host: ip, port: LANTools.printPort, connectTimeout: .seconds(settings.connectTimeout)),
+                name: ip, detail: nil)
+        } catch {
+            report(error)
+            return
+        }
+        await run(operation)
     }
 
     public func connectTest() async {
         pendingWork += 1
         defer { pendingWork -= 1 }
-        let ok = await LANTools.connectTest(host: settings.printerIP, timeout: .seconds(settings.connectTimeout),
-                                            factory: factory)
+        let ok = await dispatch.connectTest(host: settings.printerIP, timeout: .seconds(settings.connectTimeout))
         status = ok ? L("Connection successful") : L("Connection failed")
     }
 
@@ -566,36 +595,11 @@ public enum POSSheet: Identifiable, Hashable {
     }
 }
 
-/// A Set New IP fixed when it was accepted.
-public struct NewIPOperation: Equatable, Sendable {
-    /// The transport chosen then.
-    public let port: POSPort
-    /// The printer address then: the admin port's destination over NET.
-    public let printerIP: IPv4Octets
-    /// The COM or USB destination, nil over NET.
-    public let request: POSRequest?
-    /// The address to set.
-    public let newIP: IPv4Octets
-    /// The shared selection's generation then.
-    public let generation: UInt64
-    /// The Port Settings connect timeout then.
-    public let connectTimeout: Duration
-}
-
-/// The different-subnet warning and the operation Send Anyway retries.
-public struct SubnetPrompt: Equatable, Sendable {
+/// The different-subnet warning and the Set New IP that Send Anyway retries.
+public struct SubnetPrompt: Identifiable, Sendable {
     /// The Set New IP that raised the warning.
-    public let operation: NewIPOperation
+    public let operation: PrinterOperation
     /// The warning text.
     public let message: String
-}
-
-/// Auto Set IP's Save, fixed when its confirmation opened.
-public struct AutoIPSave: Sendable {
-    /// The device selected in the sheet: MAC and current IP.
-    public let destination: String
-    /// The values sent.
-    public let detail: String
-    /// The Save packet.
-    public let packet: Data
+    public var id: UInt64 { operation.id }
 }

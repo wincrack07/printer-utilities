@@ -6,8 +6,6 @@ import PrinterUtilitiesModel
 
 /// Advanced window (dialog 140).
 struct AdvancedView: View {
-    @Environment(\.printerDestinationPin) private var pin
-    @Environment(\.printerDestination) private var destination
     @EnvironmentObject private var model: POSAppModel
     @State private var delta = 5
     @State private var printerCodePage: UInt8 = 0
@@ -38,9 +36,9 @@ struct AdvancedView: View {
                         ForEach(0..<16, id: \.self) { Text(verbatim: POSOptions.deltaValues[$0]).tag($0) }
                     }
                     setting("Set Delta", "Change the printer's delta?", POSOptions.deltaValues[delta]) {
-                        await model.send { [POSStep(try POSCommand.setDelta(delta))] }
+                        [POSStep(try POSCommand.setDelta(delta))]
                     }
-                    Button("Print H") { Task { await model.send(POSCommand.printH) } }
+                    Button("Print H") { model.submit(model.prepare(POSCommand.printH)) }
                 }
             }
             Section("Code Page") {
@@ -50,9 +48,9 @@ struct AdvancedView: View {
                     }
                     let page = PrinterCodePage.all.first { $0.number == printerCodePage }!
                     setting("Set Code Page", "Change the printer's code page?", page.title) {
-                        await model.send(POSCommand.setPrinterCodePage(page))
+                        [POSStep(POSCommand.setPrinterCodePage(page))]
                     }
-                    Button("Print Code Page") { Task { await model.send(POSCommand.printCodePageTable) } }
+                    Button("Print Code Page") { model.submit(model.prepare(POSCommand.printCodePageTable)) }
                 }
                 row("InputBox Code Page") {
                     Picker("InputBox Code Page", selection: $inputCodePage) {
@@ -81,7 +79,7 @@ struct AdvancedView: View {
                     }
                     .frame(width: 130)
                     Button("Print Barcode") {
-                        Task { await model.send { [POSStep(try POSCommand.barcodeTest(barcode, height: barcodeHeight))] } }
+                        model.submit(model.prepare { [POSStep(try POSCommand.barcodeTest(barcode, height: barcodeHeight))] })
                     }
                 }
                 Button("Print 2D Barcode…") { model.advancedSheet = .qr }
@@ -90,7 +88,7 @@ struct AdvancedView: View {
                 row("Buzzer") {
                     onOffPicker("Buzzer", $buzzerOn)
                     setting("Set Buzzer", "Change the printer's buzzer setting?", onOff(buzzerOn)) {
-                        await model.send(POSCommand.buzzer(on: buzzerOn))
+                        [POSStep(POSCommand.buzzer(on: buzzerOn))]
                     }
                 }
                 row("Density") {
@@ -98,7 +96,7 @@ struct AdvancedView: View {
                         ForEach(0..<3, id: \.self) { Text(verbatim: POSOptions.p76Densities[$0]).tag($0) }
                     }
                     setting("Set", "Change the printer's P76 density?", POSOptions.p76Densities[p76Density]) {
-                        await model.send { [POSStep(try POSCommand.p76Density(p76Density))] }
+                        [POSStep(try POSCommand.p76Density(p76Density))]
                     }
                 }
                 Button("Set P76 DIP…") { model.advancedSheet = .dip(.p76e) }
@@ -110,9 +108,7 @@ struct AdvancedView: View {
                     levelPicker("SensH", $sensitivityHigh).disabled(!sensHigh)
                     setting("Set Sensitivity", "Change the printer's black mark sensitivity?",
                             sensHigh ? "\(sensitivity) · SensH \(sensitivityHigh)" : "\(sensitivity)") {
-                        await model.send {
-                            try POSCommand.sensitivity(level: sensitivity, high: sensHigh ? sensitivityHigh : nil).steps
-                        }
+                        try POSCommand.sensitivity(level: sensitivity, high: sensHigh ? sensitivityHigh : nil).steps
                     }
                 }
             }
@@ -121,25 +117,24 @@ struct AdvancedView: View {
                     Picker("Baud Rate", selection: $printerBaud) {
                         ForEach(0..<4, id: \.self) { Text(verbatim: String(POSOptions.printerBaudRates[$0])).tag($0) }
                     }
-                    ConfirmedPrinterButton(L("Set Baud Rate"), question: L("Change the printer's serial baud rate?"),
-                                           detail: String(POSOptions.printerBaudRates[printerBaud])) {
-                        await model.send { [POSStep(try POSCommand.printerBaudRate(index: printerBaud))] }
+                    setting("Set Baud Rate", "Change the printer's serial baud rate?", String(POSOptions.printerBaudRates[printerBaud])) {
+                        [POSStep(try POSCommand.printerBaudRate(index: printerBaud))]
                     }
                 }
                 row("USB Mode") {
-                    ConfirmedPrinterButton(L("USB Printing"), question: L("Switch the printer's USB port to printer class?")) {
-                        await model.send(POSCommand.usbMode(virtualCOM: false))
+                    POSConfirm(L("USB Printing"), question: L("Switch the printer's USB port to printer class?")) {
+                        model.prepare(POSCommand.usbMode(virtualCOM: false))
                     }
-                    ConfirmedPrinterButton(L("Virtual COM"), question: L("Switch the printer's USB port to virtual COM?")) {
-                        await model.send(POSCommand.usbMode(virtualCOM: true))
+                    POSConfirm(L("Virtual COM"), question: L("Switch the printer's USB port to virtual COM?")) {
+                        model.prepare(POSCommand.usbMode(virtualCOM: true))
                     }
                 }
                 row("USB Port") {
-                    ConfirmedPrinterButton(L("Fix USB"), question: L("Use a fixed USB serial number?")) {
-                        await model.send(POSCommand.usbSerialNumber(fixed: true))
+                    POSConfirm(L("Fix USB"), question: L("Use a fixed USB serial number?")) {
+                        model.prepare(POSCommand.usbSerialNumber(fixed: true))
                     }
-                    ConfirmedPrinterButton(L("Random USB"), question: L("Use a random USB serial number?")) {
-                        await model.send(POSCommand.usbSerialNumber(fixed: false))
+                    POSConfirm(L("Random USB"), question: L("Use a random USB serial number?")) {
+                        model.prepare(POSCommand.usbSerialNumber(fixed: false))
                     }
                 }
                 HStack {
@@ -159,7 +154,7 @@ struct AdvancedView: View {
                 row("Cut With Beep") {
                     onOffPicker("Cut With Beep", $cutBeepOn)
                     setting("Set", "Change the printer's cut beep setting?", onOff(cutBeepOn)) {
-                        await model.send(POSCommand.cutWithBeep(on: cutBeepOn))
+                        [POSStep(POSCommand.cutWithBeep(on: cutBeepOn))]
                     }
                 }
                 row("Width") {
@@ -167,7 +162,7 @@ struct AdvancedView: View {
                         ForEach(0..<8, id: \.self) { Text(verbatim: "\(POSOptions.paperWidths[$0])mm").tag($0) }
                     }
                     setting("Set Width", "Change the printer's paper width?", "\(POSOptions.paperWidths[width])mm") {
-                        await model.send { [POSStep(try POSCommand.paperWidth(index: width))] }
+                        [POSStep(try POSCommand.paperWidth(index: width))]
                     }
                 }
                 row("Close Lid") {
@@ -175,7 +170,7 @@ struct AdvancedView: View {
                         ForEach(lidOptions.indices, id: \.self) { Text(L(lidOptions[$0])).tag($0) }
                     }
                     setting("Set", "Change what the printer does when the lid closes?", L(lidOptions[closeLid])) {
-                        await model.send { [POSStep(try POSCommand.closeLid(index: closeLid))] }
+                        [POSStep(try POSCommand.closeLid(index: closeLid))]
                     }
                 }
                 row("Density") {
@@ -183,7 +178,7 @@ struct AdvancedView: View {
                         ForEach(POSOptions.densities, id: \.self) { Text(verbatim: String($0)).tag($0) }
                     }
                     setting("Set Density", "Change the printer's print density?", String(density)) {
-                        await model.send { [POSStep(try POSCommand.density(level: density))] }
+                        [POSStep(try POSCommand.density(level: density))]
                     }
                 }
                 HStack {
@@ -204,9 +199,7 @@ struct AdvancedView: View {
                     TextField("Alarm Timeout (s)", value: $alarmTimeout, format: .number).labelsHidden().frame(width: 80)
                     setting("Set", "Change the printer's sound and light alarm?",
                             "\(L(alarmModes[alarmMode])) · \(takeTimeout) s · \(alarmTimeout) s") {
-                        await model.send {
-                            [POSStep(try POSCommand.alarm(mode: alarmMode, takeTimeout: takeTimeout, alarmTimeout: alarmTimeout))]
-                        }
+                        [POSStep(try POSCommand.alarm(mode: alarmMode, takeTimeout: takeTimeout, alarmTimeout: alarmTimeout))]
                     }
                 }
             }
@@ -216,13 +209,13 @@ struct AdvancedView: View {
                         ForEach(languages.indices, id: \.self) { Text(L(languages[$0])).tag($0) }
                     }
                     setting("Language Set", "Change the printer's language?", L(languages[fontLanguage])) {
-                        await model.send { [POSStep(try POSCommand.fontLanguage(index: fontLanguage))] }
+                        [POSStep(try POSCommand.fontLanguage(index: fontLanguage))]
                     }
                 }
                 row("Replay") {
                     onOffPicker("Replay", $replayOn)
                     setting("Replay Set", "Change the printer's replay setting?", onOff(replayOn)) {
-                        await model.send(POSCommand.replay(on: replayOn))
+                        [POSStep(POSCommand.replay(on: replayOn))]
                     }
                 }
             }
@@ -233,11 +226,7 @@ struct AdvancedView: View {
         .formStyle(.grouped)
         .frame(minWidth: 620, idealWidth: 680, minHeight: 600)
         .onAppear { inputCodePage = model.settings.codePage }
-        .sheet(item: $model.advancedSheet) {
-            SheetView(sheet: $0)
-                .environment(\.printerDestination, destination)
-                .environment(\.printerDestinationPin, pin)
-        }
+        .sheet(item: $model.advancedSheet) { SheetView(sheet: $0) }
     }
 
     private func row<Content: View>(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
@@ -250,10 +239,11 @@ struct AdvancedView: View {
 
     private func onOff(_ on: Bool) -> String { on ? "ON" : "OFF" }
 
-    /// A stored-setting command: asks first, naming the value and the printer.
-    private func setting(_ label: String, _ question: String, _ value: String,
-                         action: @escaping @MainActor () async -> Void) -> some View {
-        ConfirmedPrinterButton(L(label), question: L(question), detail: value, action: action)
+    /// A stored-setting command: asks first, naming the value and the printer. The value and
+    /// the bytes are both taken when the alert opens.
+    private func setting(_ label: String, _ question: String, _ value: @autoclosure @escaping () -> String,
+                         build: @escaping () throws -> [POSStep]) -> some View {
+        POSConfirm(L(label), question: L(question)) { model.prepare(detail: value(), build) }
     }
 
     private func onOffPicker(_ title: LocalizedStringKey, _ value: Binding<Bool>) -> some View {

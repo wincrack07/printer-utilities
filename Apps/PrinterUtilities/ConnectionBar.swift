@@ -111,7 +111,10 @@ struct ConsolePanel: View {
   var body: some View {
     // HexConsole needs about 320 pt: two button rows, three 10 pt gaps, a 140 pt log and
     // a 70 pt editor. 330 pt fits either tool on a 900 pt screen; the tool above shrinks.
-    HexConsole(app.connection, mode: tool == .g80 ? .strictG80 : .lenient).frame(height: 330)
+    HexConsole(app.connection, mode: tool == .g80 ? .strictG80 : .lenient, prepare: app.prepareConsoleSend) {
+      await app.runConsole($0)
+    }
+    .frame(height: 330)
       .layoutPriority(1)
   }
 }

@@ -36,6 +36,8 @@ public struct AppEnvironment {
 @MainActor public final class AppModel: ObservableObject {
   public let log = TrafficLog()
   public let gate = PortGate()
+  /// Accepts every write to a printer and checks it before its transport opens.
+  public let dispatch: PrinterDispatch
   public let connection: PrinterConnection
   public let detect: USBAutoDetect
   public let g80: Model
@@ -45,10 +47,14 @@ public struct AppEnvironment {
   @Published public private(set) var consoleLease: GateLease?
   /// The USB printer the console resolved and pinned when it connected.
   @Published public private(set) var consoleDevice: USBPrinter?
-  private let environment: AppEnvironment
+  /// USB discovery. The transport factories go to ``dispatch`` only.
+  private let usbSnapshots: @Sendable () -> AsyncStream<[USBPrinter]>
+  private let usbDiscover: @Sendable () async throws -> [USBPrinter]
   /// G80 Utility's selected tab.
   @Published public private(set) var tab: Int
   private var consoleGeneration = 0
+  /// The bar's printer the last time it was checked.
+  private var lastKey: DestinationKey?
   private var monitorTask: Task<Void, Never>?
   /// The window's open and close steps, run one after another.
   private var lifecycle: Task<Void, Never>?
@@ -64,25 +70,29 @@ public struct AppEnvironment {
   ///   - environment: transports and discovery.
   public init(settingsURL: URL = POSSettings.defaultURL, tool: Tool? = nil, launchSheet: POSSheet? = nil,
               tab: Int = 0, environment: AppEnvironment = AppEnvironment()) {
-    self.environment = environment
+    usbSnapshots = environment.usbSnapshots
+    usbDiscover = environment.usbDiscover
     self.tab = tab
     connection = PrinterConnection(log: log)
-    connection.transportFactory = environment.deviceTransports
-    pos = POSAppModel(log: log, gate: gate, settingsURL: settingsURL, launchSheet: launchSheet,
-                      factory: environment.posTransports, pinger: environment.pinger)
-    g80 = Model(connection: connection, gate: gate)
+    dispatch = PrinterDispatch(gate: gate, log: log, posFactory: environment.posTransports,
+                               deviceFactory: environment.deviceTransports)
+    pos = POSAppModel(log: log, dispatch: dispatch, settingsURL: settingsURL, launchSheet: launchSheet,
+                      pinger: environment.pinger)
+    g80 = Model(connection: connection, dispatch: dispatch)
     let settings = pos.settings
     let tool = tool ?? (launchSheet != nil ? .pos : nil)
     detect = USBAutoDetect(tool: tool ?? .g80, kind: settings.port.transportKind)
     if let tool { detect.chooseTool(tool) }
     copy(settings, launching: true)
     detect.isOperationRunning = { [weak self] in self?.operationRunning ?? false }
-    pos.resolveUSB = { [weak self] in self?.resolveUSB() }
-    g80.resolveUSB = { [weak self] in self?.resolveUSB() }
-    g80.usbPresent = { [weak self] printer in self?.detect.printers.contains(printer) ?? false }
     connection.resolveUSB = { [weak self] in self?.resolveUSB() }
     pos.isTargetLocked = { [weak self] in self?.targetLocked ?? false }
-    g80.destinationKeys = { [weak self] in self?.destinationKeys() ?? [:] }
+    dispatch.resolve = { [weak self] slot in self?.resolve(slot) }
+    dispatch.name = { [weak self] key in self?.name(for: key) ?? "" }
+    dispatch.posConnectTimeout = { [weak self] in .seconds(self?.pos.settings.connectTimeout ?? 1) }
+    dispatch.serialPresent = { [weak self] path in self?.connection.serialDevices.contains { $0.path == path } ?? false }
+    // Every change of the list, selection or type clears what belongs to another printer at once.
+    detect.didChange = { [weak self] in self?.destinationChanged() }
     // Console opens and writes need the console's live lease.
     connection.authorize = { [weak self] in self.flatMap { app in app.consoleLease.map(app.gate.holds) } ?? false }
 
@@ -100,7 +110,6 @@ public struct AppEnvironment {
     detect.$selectedID.removeDuplicates().sink { [weak self] id in
       guard let self else { return }
       connection.usbID = id == USBAutoDetect.anyPrinter ? nil : id
-      pos.usbSelection = id
       // Printer.ini keeps the last real choice; clearing the selection does not rewrite it.
       if let id, applyingSettings == 0 {
         let stored = id == USBAutoDetect.anyPrinter ? "" : id
@@ -111,16 +120,11 @@ public struct AppEnvironment {
       guard let self else { return }
       connection.setPrinters(list)
       stopWorkOnRemovedPrinters(list)
-      pos.printersChanged()
     }.store(in: &bag)
     detect.$event.compactMap { $0 }.sink { [weak self] in self?.status = GateText.event($0) }.store(in: &bag)
     // Copy the stored settings once they are committed. `$settings` publishes before the
     // value is stored, so a write-back from the bar would copy the old settings over the new.
     pos.settingsCommitted = { [weak self] settings in self?.apply(settings) }
-    // Anything that can change the printer: what was read from the previous one is cleared.
-    for publisher in [detect.objectWillChange, connection.objectWillChange] {
-      publisher.sink { [weak self] _ in self?.scheduleDestinationCheck() }.store(in: &bag)
-    }
     connection.$state.sink { [weak self] state in
       // The console's link closed by itself (unplugged, peer closed): let the tools in again.
       guard let self, state == .idle, connection.transport == nil, let lease = consoleLease else { return }
@@ -132,54 +136,62 @@ public struct AppEnvironment {
 
   // MARK: Destination identity
 
-  /// The printer each G80 interface reaches now. USB names the resolved attach, so another
-  /// printer, or the same one plugged in again, is a different destination.
-  private func destinationKeys() -> [Interface: String] {
-    let usb = resolveUSB().map {
-      "\($0.id)#s\($0.sessionID.map(String.init) ?? "-")#r\($0.registryEntryID.map(String.init) ?? "-")"
-    } ?? "none"
-    return [
-      .usb: usb,
-      .ethernet: connection.host,
-      .serial: "\(connection.serialPath) \(connection.serialConfiguration.baud) \(connection.serialConfiguration.flow)",
-    ]
+  /// What each slot resolves to now. USB names the resolved attach, so another printer, or
+  /// the same one plugged in again, is a different value; listing it again is not.
+  private func resolve(_ slot: PrinterSlot) -> PrinterAddress? {
+    switch slot {
+    case .kind: return .kind(detect.kind)
+    case .usb: return resolveUSB().map(PrinterAddress.usb)
+    case .network:
+      let host = pos.settings.printerIP
+      return host.isEmpty ? nil : .network(host: host)
+    case .serial:
+      let settings = pos.settings
+      return settings.serialPath.isEmpty ? nil
+        : .serial(path: settings.serialPath, configuration: settings.serialConfiguration)
+    case .console: return connection.state == .connected ? .console(connection: connection.connectionID) : nil
+    case .bootloader: return nil
+    }
   }
 
-  private var destinationCheckScheduled = false
-
-  /// `objectWillChange` fires before the change lands; check once it has.
-  private func scheduleDestinationCheck() {
-    guard !destinationCheckScheduled else { return }
-    destinationCheckScheduled = true
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      destinationCheckScheduled = false
-      g80.destinationMayHaveChanged()
-    }
+  /// The printer may have changed: clear, synchronously, every value read from another
+  /// printer, and close the port POS keeps open for the previous one.
+  private func destinationChanged() {
+    g80.destinationMayHaveChanged()
+    let key = dispatch.currentKey
+    guard key != lastKey else { return }
+    let first = lastKey == nil
+    lastKey = key
+    if !first { Task { await dispatch.closePOSPort() } }
   }
 
   /// The printer the shared bar points at, for confirmations: name and connection. A USB
   /// printer is named with its serial number, or its location when it has none, so two
   /// printers of the same model can be told apart.
-  public var destinationName: String {
+  public var destinationName: String { name(for: dispatch.currentKey) }
+
+  /// The name of the printer `key` resolves to.
+  private func name(for key: DestinationKey) -> String {
     let name: String
     let kind: String
-    switch detect.kind {
-    case .usb:
-      name = resolveUSB().map { printer in
+    switch (key.kind, key.address) {
+    case (.usb, let address):
+      if case .usb(let printer)? = address {
         let serial = printer.serialNumber.flatMap { $0.isEmpty ? nil : $0 }
-        return String(format: L("%@ · %@"), printer.product ?? String(format: "%04X:%04X", printer.vendorID, printer.productID),
+        name = String(format: L("%@ · %@"), printer.product ?? String(format: "%04X:%04X", printer.vendorID, printer.productID),
                       serial ?? printer.id)
-      } ?? L("No USB printer")
+      } else {
+        name = L("No USB printer")
+      }
       kind = "USB"
-    case .tcp:
-      name = connection.host
+    case (.tcp, let address):
+      if case .network(let host)? = address { name = host } else { name = "" }
       kind = "Ethernet"
-    case .serial:
-      name = URL(fileURLWithPath: connection.serialPath).lastPathComponent
+    case (.serial, let address):
+      if case .serial(let path, _)? = address { name = URL(fileURLWithPath: path).lastPathComponent } else { name = "" }
       kind = "RS232"
     default:
-      name = detect.kind.rawValue
+      name = key.kind.rawValue
       kind = ""
     }
     return kind.isEmpty ? name : String(format: L("%@ · %@"), name, kind)
@@ -193,15 +205,7 @@ public struct AppEnvironment {
     // An imported Printer.ini or Port Settings may name another port.
     if detect.kind != settings.port.transportKind { detect.kind = settings.port.transportKind }
     copy(pos.settings)
-  }
-
-  /// The shared bar's destination, captured when a confirmation opens. The confirmed action
-  /// runs with it in `PrinterDestinationPin.current`, so POS requests and G80 actions go to
-  /// this printer or are refused; they never follow a later change.
-  public func destinationPin() -> DestinationPin {
-    let kind = g80.target
-    return DestinationPin(name: destinationName, posRequest: pos.liveRequest(), g80Kind: kind,
-                          g80Device: kind == .usb ? resolveUSB() : nil, g80Key: g80.destinationKey)
+    destinationChanged()
   }
 
   /// Copy the POS settings that the shared bar shows into the connection. A later edit of
@@ -224,6 +228,7 @@ public struct AppEnvironment {
   public func windowOpened() {
     enqueueLifecycle {
       $0.gate.reopen()
+      $0.dispatch.reopen()
       $0.startMonitoring()
     }
   }
@@ -236,11 +241,11 @@ public struct AppEnvironment {
   }
 
   /// Synchronously: refuse new requests to the printer, drop every request waiting for the
-  /// gate, and make every POS request already accepted stale, so none of them is sent
-  /// during teardown.
+  /// gate, and refuse every operation already accepted, by any tool and wherever it waits
+  /// (including POS admin commands in the link's queue), so none of them is sent during teardown.
   private func beginClosing() {
     gate.close()
-    pos.link.targetGeneration.advance()
+    dispatch.beginClosing()
   }
 
   /// Wait until every window open and close step requested so far has run.
@@ -276,14 +281,14 @@ public struct AppEnvironment {
   public func monitor() async {
     await connection.refreshSerialPorts()
     pos.refreshLocalIP()
-    await detect.run(environment.usbSnapshots())
+    await detect.run(usbSnapshots())
   }
 
   /// Rescan serial ports, local addresses and USB printers.
   public func refresh() async {
     await connection.refreshSerialPorts()
     pos.refreshLocalIP()
-    if let list = try? await environment.usbDiscover() { detect.apply(list) }
+    if let list = try? await usbDiscover() { detect.apply(list) }
   }
 
   /// The shared USB choice as one present printer. ``USBAutoDetect/anyPrinter`` (the
@@ -326,7 +331,7 @@ public struct AppEnvironment {
   public func setKind(_ kind: TransportKind) -> Bool {
     if refuseTargetChange() { return false }
     detect.kind = kind
-    g80.destinationMayHaveChanged()
+    destinationChanged()
     return true
   }
 
@@ -336,7 +341,7 @@ public struct AppEnvironment {
   public func selectUSB(_ id: String?) -> Bool {
     if refuseTargetChange() { return false }
     detect.select(id)
-    g80.destinationMayHaveChanged()
+    destinationChanged()
     return true
   }
 
@@ -348,7 +353,7 @@ public struct AppEnvironment {
     var settings = pos.settings
     change(&settings)
     pos.settings = settings
-    g80.destinationMayHaveChanged()
+    destinationChanged()
     return true
   }
 
@@ -389,7 +394,7 @@ public struct AppEnvironment {
     }
     pos.settings = imported
     pos.status = note
-    g80.destinationMayHaveChanged()
+    destinationChanged()
     return true
   }
 
@@ -462,10 +467,17 @@ public struct AppEnvironment {
 
   // MARK: Console
 
-  /// Open the hex console's own connection. It holds the gate from before the open starts
-  /// until after the transport is closed.
+  /// Open the hex console's own connection to the bar's printer as it is now. It holds the
+  /// gate from before the open starts until after the transport is closed.
   public func connectConsole() async {
     guard consoleLease == nil, connection.state == .idle else { return }
+    let operation: PrinterOperation
+    do {
+      operation = try dispatch.acceptSelected(.consoleConnect, owner: .console, detail: nil, route: dispatch.consoleRoute)
+    } catch {
+      status = POSAppModel.message(for: error)
+      return
+    }
     let generation = consoleGeneration
     do {
       let lease = try await gate.begin(GateActivity(.console, L("Hex console")))
@@ -475,8 +487,10 @@ public struct AppEnvironment {
         return
       }
       consoleLease = lease
-      consoleDevice = connection.kind == .usb ? resolveUSB() : nil
-      await connection.connect()
+      if case .usb(let printer) = operation.destination { consoleDevice = printer } else { consoleDevice = nil }
+      do { try await dispatch.connectConsole(operation, on: connection) } catch {
+        status = POSAppModel.message(for: error)
+      }
       if consoleLease == lease, connection.transport == nil, connection.state == .idle {
         gate.end(lease)
         consoleLease = nil
@@ -486,6 +500,23 @@ public struct AppEnvironment {
       status = GateText.refusal(error)
     } catch {
       status = error.localizedDescription
+    }
+  }
+
+  /// Fix a console send when its confirmation opens: the bytes and the connection open now.
+  public func prepareConsoleSend(_ data: Data) -> PrinterOperation? {
+    do { return try dispatch.acceptConsoleWrite(data, endpoint: connection.transport?.endpoint.displayName) } catch {
+      status = POSAppModel.message(for: error)
+      return nil
+    }
+  }
+
+  /// Send a console write fixed earlier, only on the connection it was fixed for.
+  public func runConsole(_ operation: PrinterOperation) async {
+    do { try await dispatch.writeConsole(operation, on: connection) } catch {
+      let message = POSAppModel.message(for: error)
+      status = message
+      log.append(.error, Data(), note: message)
     }
   }
 
@@ -521,29 +552,12 @@ public struct AppEnvironment {
     await disconnectConsole()
     // Work admitted before the close finishes (or is refused as stale) before the port closes.
     await gate.drained()
-    await pos.link.close()
+    await dispatch.closePOSPort()
     let monitor = monitorTask
     monitorTask = nil
     monitor?.cancel()
     await monitor?.value
   }
-}
-
-/// The shared bar's destination as a confirmation captured it when it opened.
-public struct DestinationPin: Sendable, Equatable {
-  /// The name the confirmation showed.
-  public let name: String
-  /// Where a POS command would go, with the selection generation then.
-  public let posRequest: POSRequest?
-  /// The G80 interface then.
-  public let g80Kind: Interface
-  /// The USB attach then, for G80.
-  public let g80Device: USBPrinter?
-  /// The G80 destination key then.
-  public let g80Key: String
-
-  /// The pin of the confirmed action running in this task, if any.
-  static var current: DestinationPin? { PrinterDestinationPin.current as? DestinationPin }
 }
 
 extension POSPort {

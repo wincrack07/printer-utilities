@@ -32,7 +32,7 @@ struct POSCommands: Commands {
             Button("Export Printer.ini…") { show { model.exportINI() } }
         }
         CommandGroup(replacing: .printItem) {
-            Button("Print…") { show { Task { await model.printContent() } } }.keyboardShortcut("p")
+            Button("Print…") { show { model.submit(model.preparePrint()) } }.keyboardShortcut("p")
         }
         CommandMenu("POS Printer Test") {
             Button("Port Settings…") { show { model.mainSheet = .portSettings } }

@@ -16,12 +16,10 @@ import SwiftUI
     private var taskRun = 0
     /// Tags each run; callbacks from an earlier run are ignored.
     private var generation = 0
-    private let factory: POSTransportFactory
-    private let log: TrafficLog?
+    private let dispatch: PrinterDispatch
 
-    public init(factory: @escaping POSTransportFactory = POSLink.systemFactory, log: TrafficLog? = nil) {
-        self.factory = factory
-        self.log = log
+    init(dispatch: PrinterDispatch) {
+        self.dispatch = dispatch
     }
 
     /// Start polling `host`. A loop still finishing after Stop is awaited first, so two
@@ -31,12 +29,22 @@ import SwiftUI
             state = "Monitoring is already running"
             return
         }
+        // The host and port are fixed now; every reconnect is checked by the dispatch.
+        let operation: PrinterOperation
+        do {
+            operation = try dispatch.acceptExplicit(
+                .netMonitor, owner: .pos, destination: .tcp(host: host, port: NetMonitor.port, connectTimeout: .seconds(timeout)),
+                name: host, detail: nil)
+        } catch {
+            state = "Monitoring stopped"
+            return
+        }
         generation += 1
         let run = generation
         running = true
         self.host = host
         state = "Connecting…"
-        let (factory, log, previous) = (self.factory, self.log, task)
+        let (factory, log, previous) = (dispatch.monitorFactory(operation), dispatch.log, task)
         taskRun = run
         task = Task { [weak self] in
             await previous?.value

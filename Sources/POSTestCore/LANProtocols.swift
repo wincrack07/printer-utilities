@@ -103,7 +103,7 @@ public enum AutoIP {
     }
 
     /// Send the Save packet once.
-    public static func save(_ packet: Data, exchange: DatagramExchange, host: String = "255.255.255.255",
+    package static func save(_ packet: Data, exchange: DatagramExchange, host: String = "255.255.255.255",
                             port: UInt16 = AutoIP.port, localPort: UInt16 = AutoIP.port) async throws {
         _ = try await exchange(packet, host, port, localPort, .zero)
     }
@@ -264,39 +264,25 @@ public enum LANTools {
         localAddresses.compactMap(IPv4Octets.init).contains { $0.sharesSubnet24(with: printer) }
     }
 
-    /// Set New IP (`ctl 1016`). Over COM/USB the command goes to the current port, or to
-    /// `portRequest`'s destination when given. Over NET it goes to PrinterIP:4000 through the
-    /// link's queue; when no local address is on the printer's /24 subnet this throws
-    /// ``POSError/subnetMismatch(local:printer:)`` unless `ignoreSubnet` is set. The original
+    /// Set New IP (`ctl 1016`): the bytes for the chosen port. Over COM/USB the command goes to
+    /// the selected port; over NET it goes to PrinterIP:``NetMonitor/port``. The original
     /// temporarily re-addressed the PC network card instead; that is not reproduced.
-    public static func setNewIP(_ newIP: IPv4Octets, port: POSPort, printerIP: IPv4Octets, localAddresses: [String],
-                                ignoreSubnet: Bool = false, link: POSLink, portRequest: POSRequest? = nil,
-                                connectTimeout: Duration = .seconds(1)) async throws {
-        if port != .net {
-            try await send(POSCommand.setIPOverPort(newIP), link: link, request: portRequest)
-            return
-        }
-        if !ignoreSubnet, !sharesSubnet(printer: printerIP, localAddresses: localAddresses) {
-            throw POSError.subnetMismatch(local: localAddresses.first ?? "", printer: printerIP.description)
-        }
-        try await link.sendOnce(POSCommand.setIP(newIP),
-                                to: .net(host: printerIP.description, port: NetMonitor.port, connectTimeout: connectTimeout))
+    public static func setNewIPCommand(_ newIP: IPv4Octets, port: POSPort) -> Data {
+        port == .net ? POSCommand.setIP(newIP) : POSCommand.setIPOverPort(newIP)
     }
 
-    /// New ID (`ctl 1017`): NET → PrinterIP:4000 through the link's queue; COM/USB → the bytes
-    /// the original built before aborting, to the current port or `portRequest`'s destination.
-    public static func newID(_ id: IPv4Octets, port: POSPort, printerIP: IPv4Octets, link: POSLink,
-                             portRequest: POSRequest? = nil, connectTimeout: Duration = .seconds(1)) async throws {
-        if port != .net {
-            try await send(POSCommand.newIDOverPort(id), link: link, request: portRequest)
-            return
-        }
-        try await link.sendOnce(POSCommand.newIDOverAdmin(id),
-                                to: .net(host: printerIP.description, port: NetMonitor.port, connectTimeout: connectTimeout))
+    /// New ID (`ctl 1017`): NET → PrinterIP:``NetMonitor/port``; COM/USB → the bytes the
+    /// original built before aborting, to the selected port.
+    public static func newIDCommand(_ id: IPv4Octets, port: POSPort) -> Data {
+        port == .net ? POSCommand.newIDOverAdmin(id) : POSCommand.newIDOverPort(id)
     }
 
-    private static func send(_ data: Data, link: POSLink, request: POSRequest?) async throws {
-        if let request { try await link.send([POSStep(data)], to: request) } else { try await link.send(data) }
+    /// Set New IP over NET refuses, with ``POSError/subnetMismatch(local:printer:)``, when no
+    /// local address is on the printer's /24 subnet, unless `ignoreSubnet` is set.
+    public static func checkSubnet(printer: IPv4Octets, localAddresses: [String], ignoreSubnet: Bool = false) throws {
+        if !ignoreSubnet, !sharesSubnet(printer: printer, localAddresses: localAddresses) {
+            throw POSError.subnetMismatch(local: localAddresses.first ?? "", printer: printer.description)
+        }
     }
 
     /// One ping result.

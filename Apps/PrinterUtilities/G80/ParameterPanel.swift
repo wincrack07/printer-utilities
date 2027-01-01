@@ -42,7 +42,7 @@ struct ParameterPanel: View {
             ? "Write selected settings and generate a new MAC address?"
             : "Write selected settings, including any software DIP baud change?"
         ) {
-          m.writeSelected()
+          m.prepareWriteSelected()
         }.disabled(!m.canWriteSelected)
       }
       ScrollView {
@@ -66,15 +66,8 @@ struct ParameterPanel: View {
       VStack(spacing: 8) {
         ForEach(groups[id].1, id: \.self) { field in row(field) }
         if id == 2 {
-          Confirm("Print code page", "Print the character grid and cut?") {
-            m.run { printer in
-              guard let i = m.form.indices[.page], CodePage.all.indices.contains(i) else {
-                throw G80Error.invalid
-              }
-              try await printer.send(
-                [CodePage.all[i].printJob(encoding: m.encoding)], skipUSBProbe: true)
-            }
-          }.frame(maxWidth: .infinity, alignment: .trailing)
+          Confirm("Print code page", "Print the character grid and cut?") { m.prepareCodePage() }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
       }.padding(8)
     }
@@ -101,30 +94,11 @@ struct ParameterPanel: View {
   private func setter(_ field: Parameter, label: String? = nil) -> some View {
     let key = label ?? field.label
     return Confirm(
-      "Set", field == .mac ? "Generate and write a new MAC address?" : ask(L("Set") + " " + L(key)),
-      detail: value(field)
+      "Set", field == .mac ? "Generate and write a new MAC address?" : ask(L("Set") + " " + L(key))
     ) {
-      m.write(field)
+      m.prepareWrite(field)
     }
     .accessibilityLabel(L("Set") + " " + L(key))
-  }
-
-  /// The value a row's Set writes, for its confirmation.
-  private func value(_ field: Parameter) -> String? {
-    switch field {
-    case .ip: return m.form.ip
-    case .gateway: return m.form.gateway
-    case .mac: return nil
-    case .beep:
-      let beep = m.form.beep
-      let number = { (value: Int) in value < 0 ? "—" : String(value) }
-      return [beep.enabled < 0 ? "—" : L(["Off", "On"][beep.enabled]), number(beep.duration), number(beep.count)]
-        .joined(separator: " · ")
-    case .bits: return m.form.dip.baud < 0 ? nil : String(DIP.bauds[m.form.dip.baud])
-    default:
-      guard let index = m.form.indices[field], field.options.indices.contains(index) else { return nil }
-      return L(field.options[index])
-    }
   }
 
   // G076, G077, G078
@@ -160,19 +134,14 @@ struct ParameterPanel: View {
   }
 
   // G096, G097, G098, G099, G100, G101, G102, G103
-  private let bits = [
-    ("Cutter", "Enabled", "Disabled"), ("Beeper", "Disabled", "Enabled"),
-    ("Density", "Normal", "Dark"), ("Prohibit Chinese", "No", "Yes"),
-    ("Characters", "48", "42"), ("Drawer", "Open only", "Open and cut"),
-  ]
   private var switches: some View {
     GroupBox(L("DIP switches")) {
       VStack {
         row(.dip)
         Divider()
         VStack {
-          ForEach(bits.indices, id: \.self) { i in
-            let item = bits[i]
+          ForEach(DIP.switches.indices, id: \.self) { i in
+            let item = DIP.switches[i]
             let mask: UInt8 = 1 << i
             let checked = m.form.dip.checked & mask != 0
             Toggle(
@@ -183,16 +152,16 @@ struct ParameterPanel: View {
                 })
             ) {
               HStack {
-                Text(L(item.0))
+                Text(L(item.name))
                 Spacer()
-                Text(L(checked ? item.2 : item.1))
+                Text(L(checked ? item.on : item.off))
               }
             }
           }
           HStack {
             Text(L("Baud"))
             Options(label: "Baud", options: DIP.bauds.map(String.init), index: $m.form.dip.baud)
-            Confirm("Set DIP", "Change the software switches and printer baud?", detail: value(.bits)) { m.write(.bits) }
+            Confirm("Set DIP", "Change the software switches and printer baud?") { m.prepareWrite(.bits) }
               .disabled(!m.form.dipWritable)
           }
         }.disabled(m.form.indices[.dip] == 1)

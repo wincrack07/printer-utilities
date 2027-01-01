@@ -69,8 +69,6 @@ struct ScalePicker: View {
 // MARK: - FS q / FS p (dialog 141)
 
 struct NVLogoSheet: View {
-    @Environment(\.printerDestinationPin) private var pin
-    @Environment(\.printerDestination) private var destination
     @EnvironmentObject private var model: POSAppModel
     @State private var bitmap: POSBitmap?
     @State private var scale: LogoScale = .normal
@@ -83,23 +81,22 @@ struct NVLogoSheet: View {
             ScalePicker(scale: $scale)
             Toggle("Cut After Print", isOn: $cut)
             HStack {
-                ConfirmedPrinterButton(L("Download"), question: L("Store this bitmap as NV logo 1, replacing the current logo?")) {
-                    guard let bitmap else { return model.report(POSError.noBitmap) }
-                    await model.send(success: L("Download successful")) { try POSLogo.fsqDownload(bitmap.bitmap) }
+                POSConfirm(L("Download"), question: L("Store this bitmap as NV logo 1, replacing the current logo?")) {
+                    guard let bitmap else {
+                        model.report(POSError.noBitmap)
+                        return nil
+                    }
+                    return model.prepare(success: L("Download successful")) { try POSLogo.fsqDownload(bitmap.bitmap) }
                 }
-                Button("Print") { Task { await model.send(POSLogo.fspPrint(scale: scale, cut: cut)) } }
-                ConfirmedPrinterButton(L("Clear"), question: L("Replace NV logo 1 with a blank logo?")) {
-                    await model.send(POSLogo.fsqClear, success: L("Clear success!"))
+                Button("Print") { model.submit(model.prepare(POSLogo.fspPrint(scale: scale, cut: cut))) }
+                POSConfirm(L("Clear"), question: L("Replace NV logo 1 with a blank logo?")) {
+                    model.prepare(POSLogo.fsqClear, success: L("Clear success!"))
                 }
                 Spacer()
                 Button("Multiple Logos…") { multi = true }
             }
         }
-        .sheet(isPresented: $multi) {
-            MultiLogoSheet()
-                .environment(\.printerDestination, destination)
-                .environment(\.printerDestinationPin, pin)
-        }
+        .sheet(isPresented: $multi) { MultiLogoSheet() }
     }
 }
 
@@ -128,36 +125,34 @@ struct NVLogo2Sheet: View {
             ScalePicker(scale: $scale)
             Toggle("Cut After Print", isOn: $cut)
             HStack {
-                ConfirmedPrinterButton(L("Download"), question: L("Store this bitmap in NV graphics memory under kc1/kc2?"),
-                                       detail: keys) {
-                    guard let bitmap else { return model.report(POSError.noBitmap) }
-                    await model.send(success: L("Download successful")) {
-                        [POSStep(try POSLogo.gs8LDownload(bitmap.bitmap, kc1: kc1, kc2: UInt8(clamping: kc2),
-                                                           standardLength: model.settings.gs8LStandardLength))]
+                POSConfirm(L("Download"), question: L("Store this bitmap in NV graphics memory under kc1/kc2?")) {
+                    guard let bitmap else {
+                        model.report(POSError.noBitmap)
+                        return nil
+                    }
+                    let standardLength = model.settings.gs8LStandardLength
+                    return model.prepareGraphic(kc1: kc1, kc2: kc2, success: L("Download successful")) { kc1, kc2 in
+                        [POSStep(try POSLogo.gs8LDownload(bitmap.bitmap, kc1: kc1, kc2: kc2, standardLength: standardLength))]
                     }
                 }
                 Button("Print") {
-                    Task {
-                        await model.send(success: L("Print bitmap command sent")) {
-                            try POSLogo.gsLPrint(kc1: kc1, kc2: UInt8(clamping: kc2), scale: scale, cut: cut).steps
-                        }
+                    model.submit(model.prepareGraphic(kc1: kc1, kc2: kc2, success: L("Print bitmap command sent")) { kc1, kc2 in
+                        try POSLogo.gsLPrint(kc1: kc1, kc2: kc2, scale: scale, cut: cut).steps
+                    })
+                }
+                POSConfirm(L("Clear"), question: L("Delete the NV graphic stored under kc1/kc2?")) {
+                    model.prepareGraphic(kc1: kc1, kc2: kc2, success: L("Clear success!")) { kc1, kc2 in
+                        [POSStep(try POSLogo.gsLClear(kc1: kc1, kc2: kc2))]
                     }
                 }
-                ConfirmedPrinterButton(L("Clear"), question: L("Delete the NV graphic stored under kc1/kc2?"), detail: keys) {
-                    await model.send(success: L("Clear success!")) { [POSStep(try POSLogo.gsLClear(kc1: kc1, kc2: UInt8(clamping: kc2)))] }
-                }
-                ConfirmedPrinterButton(L("Clear All"), question: L("Delete every NV graphic stored in the printer?")) {
-                    await model.send(POSLogo.gsLClearAll, success: L("Clear success!"))
+                POSConfirm(L("Clear All"), question: L("Delete every NV graphic stored in the printer?")) {
+                    model.prepare(POSLogo.gsLClearAll, success: L("Clear success!"))
                 }
             }
         }
     }
 }
 
-extension NVLogo2Sheet {
-    /// The key codes the command uses.
-    fileprivate var keys: String { "kc1 \(kc1) · kc2 \(kc2)" }
-}
 
 // MARK: - Multiple NV logos (dialog 203)
 
@@ -181,8 +176,8 @@ struct MultiLogoSheet: View {
             }
             HStack {
                 Spacer()
-                ConfirmedPrinterButton(L("Download"), question: L("Store these bitmaps as NV logos 1…n, replacing the current logos?")) {
-                    await model.send(success: L("Download successful")) {
+                POSConfirm(L("Download"), question: L("Store these bitmaps as NV logos 1…n, replacing the current logos?")) {
+                    model.prepare(success: L("Download successful")) {
                         let chosen = paths.filter { !$0.isEmpty }
                         guard !chosen.isEmpty else { throw POSError.noPictures }
                         let images = try chosen.map { path -> MonoBitmap in
@@ -214,12 +209,10 @@ struct RasterSheet: View {
                 .fixedSize()
                 Spacer()
                 Button("Print") {
-                    Task {
-                        await model.send {
-                            guard let bitmap else { throw POSError.noBitmap }
-                            return [POSStep(try POSLogo.rasterPrint(bitmap.bitmap, minimumWidth: POSOptions.rasterWidths[widthIndex].dots))]
-                        }
-                    }
+                    model.submit(model.prepare {
+                        guard let bitmap else { throw POSError.noBitmap }
+                        return [POSStep(try POSLogo.rasterPrint(bitmap.bitmap, minimumWidth: POSOptions.rasterWidths[widthIndex].dots))]
+                    })
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -263,7 +256,7 @@ struct QRSheet: View {
                 Button("Clear") { qr.text = "" }
                 Button("Generate") { generate() }
                 Spacer()
-                Button("Send") { Task { await model.send { try qr.commands(encoding: model.encoding).steps } } }
+                Button("Send") { model.submit(model.prepare { try qr.commands(encoding: model.encoding).steps }) }
                     .buttonStyle(.borderedProminent)
             }
         }

@@ -48,8 +48,6 @@ public typealias DeviceTransportFactory = @Sendable (DeviceTarget) -> any Printe
     @Published public private(set) var busy = false
     /// Log shared by the controls and active transport.
     public let log: TrafficLog
-    /// Creates the transport ``connect()`` opens.
-    public var transportFactory: DeviceTransportFactory = DeviceTarget.systemFactory
     /// Resolves the USB choice to one present printer when another model owns the choice
     /// (for example an any-printer selection). Nil uses ``usbID`` against ``printers``.
     public var resolveUSB: (@MainActor () -> USBPrinter?)?
@@ -57,13 +55,13 @@ public typealias DeviceTransportFactory = @Sendable (DeviceTarget) -> any Printe
     /// Create a disconnected session, optionally with an existing log.
     public init(log: TrafficLog? = nil) { self.log = log ?? TrafficLog() }
 
-    /// The USB printer ``connect()`` would open.
+    /// The USB printer the bar selects.
     public var selectedUSB: USBPrinter? {
         if let resolveUSB { return resolveUSB() }
         return printers.first { usbID == nil || $0.id == usbID }
     }
 
-    /// The device ``connect()`` would open, or nil when nothing usable is selected.
+    /// The device the bar selects, or nil when nothing usable is selected.
     public var selectedTarget: DeviceTarget? {
         switch kind {
         case .usb: return selectedUSB.map(DeviceTarget.usb)
@@ -124,31 +122,33 @@ public typealias DeviceTransportFactory = @Sendable (DeviceTarget) -> any Printe
 
     /// The connection's life-cycle state.
     @Published public private(set) var state: State = .idle
+    /// Identifies the current connection: it changes on every connect and disconnect, so a
+    /// write prepared for one connection is refused on any later one.
+    @Published public private(set) var connectionID: UInt64 = 0
     /// Whether the connection may open or write right now, for example only while the
     /// app holds a gate lease for it. Nil always allows.
     public var authorize: (@MainActor () -> Bool)?
-    private var generation = 0
     private var openTask: Task<Void, Never>?
     private var closeTask: Task<Void, Never>?
 
     private var authorized: Bool { authorize?() ?? true }
 
-    /// Open the current target and attach the traffic log, without sending bytes. Refused
-    /// unless idle and authorized. A ``disconnect()`` while opening wins: the transport is
-    /// closed as soon as its open returns and never becomes ``transport``.
-    public func connect() async {
-        guard state == .idle, transport == nil, authorized, let target = selectedTarget else { return }
-        generation += 1
-        let current = generation
+    /// Open `selected` and attach the traffic log, without sending bytes. The connection never
+    /// creates a transport itself: the caller chose the device. Refused unless idle and
+    /// authorized. A ``disconnect()`` while opening wins: the transport is closed as soon as
+    /// its open returns and never becomes ``transport``.
+    package func connect(_ selected: any PrinterTransport) async {
+        guard state == .idle, transport == nil, authorized else { return }
+        connectionID += 1
+        let current = connectionID
         state = .opening
         busy = true
-        let selected = transportFactory(target)
         let log = self.log
         let task = Task { @MainActor [weak self] in
             await selected.setTrafficLog(log)
             do {
                 try await selected.open()
-                guard let self, current == self.generation, self.state == .opening, !Task.isCancelled,
+                guard let self, current == self.connectionID, self.state == .opening, !Task.isCancelled,
                       self.authorized else {
                     await selected.close()
                     return
@@ -158,13 +158,13 @@ public typealias DeviceTransportFactory = @Sendable (DeviceTarget) -> any Printe
                 log.append(.info, Data(), note: String(localized: "Connected", bundle: .module) + " · " + selected.endpoint.displayName)
             } catch {
                 await selected.close()
-                guard let self, current == self.generation else { return }
+                guard let self, current == self.connectionID else { return }
                 log.append(.error, Data(), note: (error as? TransportError)?.userMessage ?? error.localizedDescription)
             }
         }
         openTask = task
         await task.value
-        guard current == generation else { return }
+        guard current == connectionID else { return }
         openTask = nil
         if state == .opening { state = .idle }
         busy = false
@@ -179,7 +179,7 @@ public typealias DeviceTransportFactory = @Sendable (DeviceTarget) -> any Printe
         case .closing:
             await closeTask?.value
         case .opening, .connected:
-            generation += 1
+            connectionID += 1
             state = .closing
             busy = true
             let opening = openTask
@@ -203,20 +203,27 @@ public typealias DeviceTransportFactory = @Sendable (DeviceTarget) -> any Printe
         }
     }
 
-    /// Send a user-confirmed sequence or wait briefly for a reply when data is nil. Refused
-    /// unless connected and authorized.
-    public func perform(_ data: Data? = nil) async {
+    /// Write a user-confirmed sequence on the connection it was prepared for. Refused, with
+    /// nothing written, unless that very connection is still open and authorized.
+    package func write(_ data: Data, connection: UInt64) async {
+        guard connection == connectionID else { return }
+        await run { try await $0.write(data) }
+    }
+
+    /// Wait briefly for a reply. Reads only.
+    public func read() async {
+        await run { transport in
+            let reply = try await transport.read(upTo: 4096, timeout: .seconds(1))
+            if reply.isEmpty { throw TransportError.timeout(operation: .read, expected: 1, count: 0, transferred: Data()) }
+        }
+    }
+
+    private func run(_ body: (any PrinterTransport) async throws -> Void) async {
         guard state == .connected, !busy, let transport, authorized else { return }
         busy = true
         defer { busy = false }
-        do {
-            if let data { try await transport.write(data) }
-            else {
-                let reply = try await transport.read(upTo: 4096, timeout: .seconds(1))
-                if reply.isEmpty { throw TransportError.timeout(operation: .read, expected: 1, count: 0, transferred: Data()) }
-            }
-        } catch {
-            log.append(.error, Data(), note: error.localizedDescription)
+        do { try await body(transport) } catch {
+            log.append(.error, Data(), note: (error as? TransportError)?.userMessage ?? error.localizedDescription)
         }
         if state == .connected, !(await transport.isOpen) {
             self.transport = nil
@@ -318,7 +325,10 @@ public struct ConnectionBar: View {
             }.disabled(session.transport != nil || session.busy)
             if session.busy { ProgressView().controlSize(.small) }
             if session.transport == nil {
-                Button { Task { await session.connect() } } label: { Text("Connect", bundle: .module) }
+                Button {
+                    guard let target = session.selectedTarget else { return }
+                    Task { await session.connect(DeviceTarget.systemFactory(target)) }
+                } label: { Text("Connect", bundle: .module) }
                     .buttonStyle(.borderedProminent).disabled(!session.canConnect || session.busy)
             } else {
                 Button { Task { await session.disconnect() } } label: { Text("Disconnect", bundle: .module) }

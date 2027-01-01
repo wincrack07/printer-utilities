@@ -79,21 +79,19 @@ final class DestinationTests: XCTestCase {
         app.detect.apply([printerA, printerB])
         XCTAssertTrue(app.selectUSB(printerA.id))
         XCTAssertTrue(app.setKind(.usb))
-        let pinnedA = POSTarget.usb(locationID: printerA.locationID, interfaceNumber: 0, sessionID: printerA.sessionID)
-        XCTAssertEqual(app.pos.target, pinnedA)
+        XCTAssertEqual(app.posDestination, .usb(printerA))
 
         // The file names a printer that is not connected: nothing changes, and the status says so.
         XCTAssertTrue(app.importSettings(iniData(port: .usb, usbLocation: "01300000/0")))
         XCTAssertEqual(app.detect.selectedID, printerA.id)
-        XCTAssertEqual(app.pos.target, pinnedA)
+        XCTAssertEqual(app.posDestination, .usb(printerA))
         XCTAssertEqual(app.pos.settings.usbLocation, printerA.id)
         XCTAssertTrue(app.pos.status.contains("01300000/0"), app.pos.status)
 
         // The file names printer B, which is connected: the selection moves to B.
         XCTAssertTrue(app.importSettings(iniData(port: .usb, usbLocation: printerB.id)))
         XCTAssertEqual(app.detect.selectedID, printerB.id)
-        XCTAssertEqual(app.pos.target,
-                       .usb(locationID: printerB.locationID, interfaceNumber: 0, sessionID: printerB.sessionID))
+        XCTAssertEqual(app.posDestination, .usb(printerB))
         XCTAssertEqual(app.pos.settings.usbLocation, printerB.id)
 
         let sent = await app.pos.send(Data([0x0A]))
@@ -116,7 +114,7 @@ final class DestinationTests: XCTestCase {
         let transfer = Task { await app.pos.send(steps) }
         _ = await eventually { wire.writes.count == 1 }
         let test = Task { await app.pos.autoIPTestPrint(ip: "127.0.0.1", chinese: false) }
-        _ = await eventually { await app.pos.link.queuedCalls == 2 }
+        _ = await eventually { await app.dispatch.posQueuedCalls == 2 }
         _ = await transfer.value
         await test.value
         let writes = wire.writes
@@ -157,7 +155,7 @@ final class DestinationTests: XCTestCase {
         app.detect.apply([printerA, printerB])
         app.selectUSB(USBAutoDetect.anyPrinter)
         app.setKind(.usb)
-        _ = try await app.g80.session(.usb)
+        try await app.openG80()
         XCTAssertEqual(wire.deviceTargets, [.usb(printerA)])
         await app.toggleConsole()
         XCTAssertNotNil(app.connection.transport)
@@ -215,7 +213,7 @@ final class DestinationTests: XCTestCase {
         XCTAssertTrue(sent)
         await app.toggleConsole()
         await app.disconnectConsole()
-        _ = try await app.g80.session(.ethernet)
+        try await app.openG80()
         XCTAssertEqual(wire.writes, ["net 10.3.4.5:9100 0A"])
         XCTAssertEqual(wire.deviceTargets.count, 2)
         for target in wire.deviceTargets {
@@ -276,7 +274,7 @@ final class DestinationTests: XCTestCase {
     func testQueuedG80ActionUnderAnyPrinterNeverMovesToB() async throws {
         let wire = Wire()
         let (app, signal) = await anyPrinterAppWithHeldGate(wire)
-        app.g80.run { try await $0.send([G80.line]) }
+        app.g80.submit(.send([G80.line]))
         XCTAssertTrue(app.g80.busy)
         app.detect.apply([printerB])
         await signal.fire()
@@ -306,12 +304,12 @@ final class DestinationTests: XCTestCase {
         app.pos.localAddresses = []
         app.pos.newIP = "10.0.0.50"
         await app.pos.setNewIP()
-        XCTAssertNotNil(app.pos.subnetPrompt)
+        let prompt = try XCTUnwrap(app.pos.subnetPrompt)
         XCTAssertTrue(wire.writes.isEmpty)
 
         app.detect.apply([printerB])
         XCTAssertEqual(app.pos.settings.port, .usb, "the attach switched the bar to USB")
-        await app.pos.sendAnyway()
+        await app.pos.sendAnyway(prompt)
         XCTAssertFalse(wire.writes.contains { $0.hasPrefix("usb") }, "\(wire.writes)")
         XCTAssertTrue(wire.writes.isEmpty, "the network operation is stale too: \(wire.writes)")
         XCTAssertEqual(app.pos.status, stale)
@@ -325,9 +323,10 @@ final class DestinationTests: XCTestCase {
         app.pos.localAddresses = []
         app.pos.newIP = "10.0.0.50"
         await app.pos.setNewIP()
-        XCTAssertNotNil(app.pos.subnetPrompt)
+        let prompt = try XCTUnwrap(app.pos.subnetPrompt)
         app.pos.newIP = "10.0.0.99"
-        await app.pos.sendAnyway()
+        await app.pos.sendAnyway(prompt)
+        XCTAssertNil(app.pos.subnetPrompt)
         XCTAssertEqual(wire.posTargets.count, 1)
         guard case .net("10.0.0.1", 4000, _)? = wire.posTargets.first else { return XCTFail("\(wire.posTargets)") }
         XCTAssertEqual(app.pos.settings.printerIP, "10.0.0.50", "the value the warning was raised for")
@@ -403,9 +402,9 @@ final class DestinationTests: XCTestCase {
         app.detect.apply([registeredA])
         app.selectUSB(USBAutoDetect.anyPrinter)
         app.setKind(.usb)
-        let requestA = try XCTUnwrap(app.pos.request())
-        XCTAssertEqual(requestA.target, .usb(locationID: 0x0130_0000, interfaceNumber: 0, sessionID: nil, registryEntryID: 101))
-        let keyA = app.g80.destinationKey
+        let destinationA = try XCTUnwrap(app.posDestination)
+        XCTAssertEqual(destinationA, .usb(registeredA))
+        let keyA = app.dispatch.currentKey
         app.updateSettings { $0.cycle = 20 }
         app.pos.setAutoSend(true)
         _ = await eventually { wire.writes.count >= 2 }
@@ -414,8 +413,8 @@ final class DestinationTests: XCTestCase {
         app.detect.apply([registeredB])
         _ = await eventually { !app.pos.autoSending }
         XCTAssertFalse(app.pos.autoSending, "A's attach left")
-        XCTAssertNotEqual(app.g80.destinationKey, keyA)
-        XCTAssertNotEqual(app.pos.request()?.target, requestA.target)
+        XCTAssertNotEqual(app.dispatch.currentKey, keyA)
+        XCTAssertNotEqual(app.posDestination, destinationA)
         XCTAssertFalse(wire.posTargets.contains(.usb(locationID: 0x0130_0000, interfaceNumber: 0, sessionID: nil,
                                                      registryEntryID: 202)), "\(wire.posTargets)")
     }
@@ -449,22 +448,20 @@ final class DestinationTests: XCTestCase {
         app.detect.apply([printerA, printerB])
         app.setKind(.usb)
         app.selectUSB(printerA.id)
-        let opened = app.destinationPin()
-        XCTAssertEqual(opened.name, app.destinationName)
+        let opened = try XCTUnwrap(app.pos.prepare(Data([0x1B, 0x40])))
+        XCTAssertEqual(opened.destinationName, app.destinationName)
         app.selectUSB(printerB.id)
-        let sent = await PrinterDestinationPin.$current.withValue(opened) {
-            await app.pos.send(Data([0x1B, 0x40]))
-        }
+        let sent = await app.pos.run(opened)
         XCTAssertFalse(sent)
         XCTAssertEqual(app.pos.status, stale)
         XCTAssertTrue(wire.events.isEmpty, "\(wire.events)")
 
         // G80 the same way: the row's Set names A, the bar moved to B.
         app.selectUSB(printerA.id)
-        let g80Opened = app.destinationPin()
-        app.selectUSB(printerB.id)
         app.g80.form.indices[.density] = 2
-        PrinterDestinationPin.$current.withValue(g80Opened) { app.g80.write(.density) }
+        let g80Opened = try XCTUnwrap(app.g80.prepareWrite(.density))
+        app.selectUSB(printerB.id)
+        app.g80.run(g80Opened)
         _ = await eventually { !app.g80.busy }
         XCTAssertTrue(wire.events.isEmpty, "\(wire.events)")
     }
@@ -481,9 +478,9 @@ final class DestinationTests: XCTestCase {
                                   mask: IPv4Octets(255, 255, 255, 0), gateway: IPv4Octets(10, 0, 0, 1), port: 9100, dhcp: false)
         let save = try XCTUnwrap(app.pos.prepareAutoIPSave(device: device, ip: "10.0.0.21", mask: "255.255.255.0",
                                                            gateway: "10.0.0.1", dhcp: false))
-        XCTAssertTrue(save.destination.contains(device.macText), save.destination)
-        XCTAssertTrue(save.destination.contains("10.0.0.20"), save.destination)
-        XCTAssertFalse(save.destination.contains("POS-80"), save.destination)
-        XCTAssertTrue(save.detail.contains("10.0.0.21"), save.detail)
+        XCTAssertTrue(save.destinationName.contains(device.macText), save.destinationName)
+        XCTAssertTrue(save.destinationName.contains("10.0.0.20"), save.destinationName)
+        XCTAssertFalse(save.destinationName.contains("POS-80"), save.destinationName)
+        XCTAssertTrue(save.detail?.contains("10.0.0.21") == true, save.detail ?? "")
     }
 }

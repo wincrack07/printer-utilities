@@ -126,7 +126,7 @@ final class AutoDetectTests: XCTestCase {
     }
 
     func testDetectionNeverOpensOrWritesAndLeavesSerialAndNetworkAlone() async throws {
-        // The app points the POS link at each selection, as here. Every transport goes
+        // The app closes the POS link's held port on each selection change, as here. Every transport goes
         // through the factory, so a zero count proves nothing was opened or written.
         let log = TrafficLog()
         let built = Counter()
@@ -142,8 +142,8 @@ final class AutoDetectTests: XCTestCase {
         for list in [[], [pos], [], [pos], [pos, g80], [g80], []] as [[USBPrinter]] {
             continuation.yield(list)
             while detect.printers != list { await Task.yield() }
-            let selected = detect.selected
-            await link.setTarget(selected.map { .usb(locationID: $0.locationID, interfaceNumber: $0.interfaceNumber) })
+            // Selection changes close the POS link's held port; nothing is opened.
+            await link.close()
         }
         continuation.finish()
         await task.value

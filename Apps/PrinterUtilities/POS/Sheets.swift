@@ -135,11 +135,11 @@ struct BlackMarkSheet: View {
     var body: some View {
         SheetFrame(title: units == .p76 ? "76 Black Mark" : "80 Black Mark", width: 560) {
             HStack {
-                ConfirmedPrinterButton(L("Open Black Mark"), question: L("Turn black mark detection on?")) {
-                    await model.send(BlackMark.on, success: L("Open black mark successful!"))
+                POSConfirm(L("Open Black Mark"), question: L("Turn black mark detection on?")) {
+                    model.prepare(BlackMark.on, success: L("Open black mark successful!"))
                 }
-                ConfirmedPrinterButton(L("Close Black Mark"), question: L("Turn black mark detection off?")) {
-                    await model.send(BlackMark.off, success: L("Close black mark successful!"))
+                POSConfirm(L("Close Black Mark"), question: L("Turn black mark detection off?")) {
+                    model.prepare(BlackMark.off, success: L("Close black mark successful!"))
                 }
             }
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
@@ -165,9 +165,9 @@ struct BlackMarkSheet: View {
                 }
             }
             HStack {
-                Button("Feed to Next Print") { Task { await model.send(mark.wrappedValue.feedToNextPrintTest()) } }
-                Button("Feed to Next Cut") { Task { await model.send(mark.wrappedValue.feedToNextCutTest()) } }
-                Button("Print a Ticket") { Task { await model.send(mark.wrappedValue.printTicketTest()) } }
+                Button("Feed to Next Print") { model.submit(model.prepare(mark.wrappedValue.feedToNextPrintTest())) }
+                Button("Feed to Next Cut") { model.submit(model.prepare(mark.wrappedValue.feedToNextCutTest())) }
+                Button("Print a Ticket") { model.submit(model.prepare(mark.wrappedValue.printTicketTest())) }
             }
         }
     }
@@ -179,9 +179,8 @@ struct BlackMarkSheet: View {
             HStack {
                 TextField(L(title), value: value, format: .number).labelsHidden().frame(width: 80).multilineTextAlignment(.trailing)
                 Stepper(L(title), value: value, in: range).labelsHidden()
-                ConfirmedPrinterButton(L("Set"), question: L("Change the printer's black mark setting?"),
-                                       detail: "\(L(title)) · \(value.wrappedValue)") {
-                    await model.send(success: L("Set successful!"), build)
+                POSConfirm(L("Set"), question: L("Change the printer's black mark setting?")) {
+                    model.prepare(detail: "\(L(title)) · \(value.wrappedValue)", success: L("Set successful!"), build)
                 }
             }
         }
@@ -196,20 +195,16 @@ struct NetSettingsSheet: View {
     var body: some View {
         SheetFrame(title: "Net Settings", width: 600) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                addressRow("IP Address", $model.settings.net.ip, L("Set IP"), L("Change the printer's IP address?")) {
-                    try model.settings.net.setIPCommand()
-                }
-                addressRow("Subnet Mask", $model.settings.net.mask, L("Set Mask"), L("Change the printer's subnet mask?")) {
-                    try model.settings.net.setMaskCommand()
-                }
-                addressRow("Gateway", $model.settings.net.gateway, L("Set Gateway"), L("Change the printer's gateway?")) {
-                    try model.settings.net.setGatewayCommand()
-                }
+                addressRow("IP Address", $model.settings.net.ip, L("Set IP"), L("Change the printer's IP address?"),
+                           detail: { $0.ip }) { try $0.setIPCommand() }
+                addressRow("Subnet Mask", $model.settings.net.mask, L("Set Mask"), L("Change the printer's subnet mask?"),
+                           detail: { $0.mask }) { try $0.setMaskCommand() }
+                addressRow("Gateway", $model.settings.net.gateway, L("Set Gateway"), L("Change the printer's gateway?"),
+                           detail: { $0.gateway }) { try $0.setGatewayCommand() }
                 GridRow {
                     Color.clear.frame(width: 1, height: 1)
-                    ConfirmedPrinterButton(L("Set All Three"), question: L("Change the printer's IP address, mask and gateway?"),
-                                           detail: addresses) {
-                        await model.send { [POSStep(try model.settings.net.setAddressCommand())] }
+                    POSConfirm(L("Set All Three"), question: L("Change the printer's IP address, mask and gateway?")) {
+                        model.prepareNet(detail: Self.addresses) { try $0.setAddressCommand() }
                     }
                 }
                 Divider().gridCellColumns(2)
@@ -231,13 +226,15 @@ struct NetSettingsSheet: View {
                 GridRow {
                     Color.clear.frame(width: 1, height: 1)
                     HStack {
-                        ConfirmedPrinterButton(L("Wi-Fi Set"), question: L("Change the printer's Wi-Fi settings?"),
-                                               detail: model.settings.net.ssid) {
-                            await model.send { [POSStep(try model.settings.net.wifiCommand(encoding: model.encoding))] }
+                        POSConfirm(L("Wi-Fi Set"), question: L("Change the printer's Wi-Fi settings?")) {
+                            let encoding = model.encoding
+                            return model.prepareNet(detail: { $0.ssid }) { try $0.wifiCommand(encoding: encoding) }
                         }
-                        ConfirmedPrinterButton(L("Set All"), question: L("Change the printer's network and Wi-Fi settings?"),
-                                               detail: addresses + "\n" + model.settings.net.ssid) {
-                            await model.send { [POSStep(try model.settings.net.setAllCommand(encoding: model.encoding))] }
+                        POSConfirm(L("Set All"), question: L("Change the printer's network and Wi-Fi settings?")) {
+                            let encoding = model.encoding
+                            return model.prepareNet(detail: { Self.addresses($0) + "\n" + $0.ssid }) {
+                                try $0.setAllCommand(encoding: encoding)
+                            }
                         }
                     }
                 }
@@ -252,9 +249,8 @@ struct NetSettingsSheet: View {
                             }
                         } label: { Label("Presets", systemImage: "list.bullet").labelStyle(.iconOnly) }
                         .fixedSize()
-                        ConfirmedPrinterButton(L("CMD Set"), question: L("Send this Wi-Fi command to the printer?"),
-                                               detail: model.settings.net.command) {
-                            await model.send { [POSStep(try model.settings.net.commandSetCommand(encoding: model.encoding))] }
+                        POSConfirm(L("CMD Set"), question: L("Send this Wi-Fi command to the printer?")) {
+                            model.prepareWiFiCommand()
                         }
                     }
                 }
@@ -263,19 +259,18 @@ struct NetSettingsSheet: View {
     }
 
     /// IP address, mask and gateway, as Set All Three sends them.
-    private var addresses: String {
-        [model.settings.net.ip, model.settings.net.mask, model.settings.net.gateway].joined(separator: " · ")
+    private static func addresses(_ net: NetSettings) -> String {
+        [net.ip, net.mask, net.gateway].joined(separator: " · ")
     }
 
     private func addressRow(_ title: LocalizedStringKey, _ value: Binding<String>, _ action: String, _ question: String,
-                            build: @escaping () throws -> Data) -> some View {
+                            detail: @escaping (NetSettings) -> String?,
+                            build: @escaping (NetSettings) throws -> Data) -> some View {
         GridRow {
             Text(title)
             HStack {
                 IPv4Field(value).frame(width: 180).accessibilityLabel(Text(title))
-                ConfirmedPrinterButton(action, question: question, detail: value.wrappedValue) {
-                    await model.send { [POSStep(try build())] }
-                }
+                POSConfirm(action, question: question) { model.prepareNet(detail: detail, build) }
             }
         }
     }
@@ -308,9 +303,12 @@ struct BluetoothSheet: View {
             }
             HStack {
                 Spacer()
-                ConfirmedPrinterButton(L("Set"), question: L("Change the printer's Bluetooth settings?"),
-                                       detail: bt.setName ? bt.name : nil) {
-                    await model.send(success: L("Set successful!")) { [POSStep(try bt.command(encoding: model.encoding))] }
+                POSConfirm(L("Set"), question: L("Change the printer's Bluetooth settings?")) {
+                    let settings = bt
+                    let encoding = model.encoding
+                    return model.prepare(detail: settings.setName ? settings.name : nil, success: L("Set successful!")) {
+                        [POSStep(try settings.command(encoding: encoding))]
+                    }
                 }
             }
         }
@@ -348,13 +346,11 @@ struct DIPSheet: View {
             HStack {
                 Text(verbatim: String(format: "SW = %02X", byte & ~dip.reservedMask)).monospaced().foregroundStyle(.secondary)
                 Spacer()
-                ConfirmedPrinterButton(L("Set"), question: L("Write these DIP switch settings to the printer?"),
-                                       detail: String(format: "SW = %02X", byte & ~dip.reservedMask)) {
+                POSConfirm(L("Set"), question: L("Write these DIP switch settings to the printer?")) {
                     let value = byte & ~dip.reservedMask
-                    // Store only what the printer received.
-                    if await model.send(dip.command(value), success: L("Set successful!")) {
-                        model.settings.setDIPSwitch(value, for: dip)
-                    }
+                    // Stored only once the printer received it.
+                    return model.prepare(dip.command(value), detail: String(format: "SW = %02X", value),
+                                         success: L("Set successful!"), effect: .dipSwitch(dip, value))
                 }
             }
         }
@@ -383,9 +379,11 @@ struct PaperSavingSheet: View {
                             }
                         }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
-                        ConfirmedPrinterButton(L("Apply to Printer"), question: L("Change the printer's paper saving setting?"),
-                                               detail: "\(L(name(fn))) · \(value(fn))") {
-                            await model.send(success: L("Set successful!")) { [POSStep(try POSCommand.paperSaving(fn, index: selection[fn] ?? 0))] }
+                        POSConfirm(L("Apply to Printer"), question: L("Change the printer's paper saving setting?")) {
+                            let index = selection[fn] ?? 0
+                            return model.prepare(detail: "\(L(name(fn))) · \(value(fn, index))", success: L("Set successful!")) {
+                                [POSStep(try POSCommand.paperSaving(fn, index: index))]
+                            }
                         }
                     }
                 }
@@ -395,8 +393,7 @@ struct PaperSavingSheet: View {
 
     private func title(_ fn: POSCommand.PaperSaving) -> LocalizedStringKey { LocalizedStringKey(name(fn)) }
 
-    private func value(_ fn: POSCommand.PaperSaving) -> String {
-        let index = selection[fn] ?? 0
+    private func value(_ fn: POSCommand.PaperSaving, _ index: Int) -> String {
         if fn == .topBlank { return index == 0 ? L("Off") : L("On") }
         return "\(POSOptions.compressionPercents[index])%"
     }
@@ -429,13 +426,16 @@ struct QueuingSheet: View {
             }
             .formStyle(.grouped)
             HStack {
-                ConfirmedPrinterButton(L("Queuing Off"), question: L("Turn queuing tickets off?")) {
-                    await model.send(QueuingTicket.offCommand, success: L("Set successful!"))
+                POSConfirm(L("Queuing Off"), question: L("Turn queuing tickets off?")) {
+                    model.prepare(QueuingTicket.offCommand, success: L("Set successful!"))
                 }
                 Spacer()
-                ConfirmedPrinterButton(L("Set"), question: L("Store this queuing ticket in the printer?"),
-                                       detail: "\(L("Initial Value")) · \(ticket.initialValue)") {
-                    await model.send(success: L("Set successful!")) { [POSStep(try ticket.setCommand(encoding: model.encoding))] }
+                POSConfirm(L("Set"), question: L("Store this queuing ticket in the printer?")) {
+                    let ticket = self.ticket
+                    let encoding = model.encoding
+                    return model.prepare(detail: "\(L("Initial Value")) · \(ticket.initialValue)", success: L("Set successful!")) {
+                        [POSStep(try ticket.setCommand(encoding: encoding))]
+                    }
                 }
                 .buttonStyle(.borderedProminent)
             }

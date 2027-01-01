@@ -55,7 +55,8 @@ final class ConsoleTests: XCTestCase {
         XCTAssertEqual(wire.events, ["open net 10.0.0.5:9100", "close net 10.0.0.5:9100"])
 
         // Console writes need a live lease: nothing is written now.
-        await app.connection.perform(Data([0x1B, 0x40]))
+        XCTAssertNil(app.prepareConsoleSend(Data([0x1B, 0x40])))
+        await app.connection.write(Data([0x1B, 0x40]), connection: app.connection.connectionID)
         XCTAssertEqual(wire.writes, [])
         // POS works again.
         let sent = await app.pos.send(Data([0x0A]))
@@ -72,7 +73,8 @@ final class ConsoleTests: XCTestCase {
         XCTAssertTrue(wire.events.isEmpty)
         await app.connectConsole()
         XCTAssertNotNil(app.connection.transport)
-        await app.connection.perform(Data([0x10, 0x04, 0x01]))
+        let send = try XCTUnwrap(app.prepareConsoleSend(Data([0x10, 0x04, 0x01])))
+        await app.runConsole(send)
         XCTAssertEqual(wire.writes, ["net 10.0.0.6:9100 10 04 01"])
         await app.disconnectConsole()
         await app.disconnectConsole()
@@ -88,7 +90,7 @@ final class ConsoleTests: XCTestCase {
         let wire = Wire()
         let app = makeApp(wire)
         app.updateSettings { $0.port = .net; $0.printerIP = "10.0.0.7" }
-        await app.connection.connect()
+        await app.connection.connect(FakeTransport(label: "raw", wire: wire))
         XCTAssertNil(app.connection.transport)
         XCTAssertTrue(wire.events.isEmpty)
     }

@@ -255,9 +255,9 @@ final class SettingsAndFlowTests: XCTestCase {
         let mock = MockTransport()
         let factory = RecordingFactory(mock: mock)
         let link = POSLink(factory: factory.factory)
-        await link.setTarget(.net(host: "10.0.0.5", port: 9100, connectTimeout: .seconds(1)))
         let bytes = try await link.send(try PrintJobBuilder.job(payload: Data("AB".utf8), copies: 2, numbered: true,
-                                                               timestamp: nil, encoding: .gbk))
+                                                               timestamp: nil, encoding: .gbk),
+                                        to: .net(host: "10.0.0.5", port: 9100, connectTimeout: .seconds(1)))
         XCTAssertEqual(bytes, 2 * (6 + 2))
         XCTAssertEqual(factory.targets.count, 4)
         let open = await mock.isOpen
@@ -270,9 +270,9 @@ final class SettingsAndFlowTests: XCTestCase {
         let mock = MockTransport()
         let factory = RecordingFactory(mock: mock)
         let link = POSLink(factory: factory.factory, idleClose: .milliseconds(50))
-        await link.setTarget(.usb(locationID: nil, interfaceNumber: nil))
-        try await link.send(POSCommand.cutPaper)
-        try await link.send(POSLogo.fspPrint(scale: .normal, cut: true))
+        let usb = POSTarget.usb(locationID: nil, interfaceNumber: nil)
+        try await link.send(POSCommand.cutPaper, to: usb)
+        try await link.send(POSLogo.fspPrint(scale: .normal, cut: true), to: usb)
         XCTAssertEqual(factory.targets.count, 1)
         var open = await mock.isOpen
         XCTAssertTrue(open)
@@ -286,21 +286,24 @@ final class SettingsAndFlowTests: XCTestCase {
     func testStepsHonourPauses() async throws {
         let mock = MockTransport()
         let link = POSLink(factory: RecordingFactory(mock: mock).factory)
-        await link.setTarget(.serial(path: "/dev/null-test", configuration: SerialConfiguration()))
         let start = ContinuousClock.now
-        try await link.send([POSStep(Data([1]), pause: .milliseconds(120)), POSStep(Data([2]))])
+        try await link.send([POSStep(Data([1]), pause: .milliseconds(120)), POSStep(Data([2]))],
+                            to: .serial(path: "/dev/null-test", configuration: SerialConfiguration()))
         XCTAssertGreaterThanOrEqual(start.duration(to: .now), .milliseconds(110))
         await link.close()
     }
 
-    func testSendWithoutTargetFails() async {
-        let link = POSLink(factory: RecordingFactory(mock: MockTransport()).factory)
+    func testRefusedRequestOpensNothing() async {
+        let factory = RecordingFactory(mock: MockTransport())
+        let link = POSLink(factory: factory.factory)
+        let refused = POSRequest(target: .usb(locationID: nil, interfaceNumber: nil)) { throw POSLinkError.staleTarget }
         do {
-            try await link.send(Data([1]))
-            XCTFail("expected notOpen")
+            try await link.send([POSStep(Data([1]))], to: refused)
+            XCTFail("expected a refusal")
         } catch {
-            XCTAssertEqual(error as? TransportError, .notOpen)
+            XCTAssertEqual(error as? POSLinkError, .staleTarget)
         }
+        XCTAssertTrue(factory.targets.isEmpty)
     }
 
     func testDriverTestText() {

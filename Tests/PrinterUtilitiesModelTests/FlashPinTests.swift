@@ -12,13 +12,13 @@ import UtilitiesCore
 final class FlashPinTests: XCTestCase {
     private let bootloader = HIDPrinter(vendorID: 0x28E9, productID: 0x028B, locationID: 0x0130_0000,
                                         product: "GD32 IAP", usagePage: nil, usage: nil,
-                                        inputSize: 65, outputSize: 65)
+                                        inputSize: 65, outputSize: 65, registryEntryID: 77)
 
     private func app(_ wire: Wire, delay: @escaping @Sendable (Duration) async throws -> Void = { _ in }) -> AppModel {
         let app = makeApp(wire, tool: .g80)
         let device = bootloader
-        app.g80.hidDiscover = { [device] }
-        app.g80.hidTransport = { _ in FakeTransport(label: "hid", wire: wire) }
+        app.dispatch.hidDiscover = { [device] }
+        app.dispatch.hidTransport = { (_: HIDPrinter) in FakeTransport(label: "hid", wire: wire) }
         app.g80.updaterDelay = delay
         app.showG80Tab(4)
         return app

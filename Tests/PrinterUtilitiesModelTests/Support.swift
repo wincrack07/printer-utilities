@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 import POSTestCore
 import PrinterKit
 import PrinterKitUI
@@ -33,6 +34,8 @@ final class Wire: @unchecked Sendable {
     var respond: @Sendable (Data) -> Data? = { _ in nil }
     /// Runs inside every `open()`, before the transport counts as open.
     var openHook: @Sendable (String) async throws -> Void = { _ in }
+    /// Runs when a transport is given a traffic log.
+    var logHook: @Sendable (String) -> Void = { _ in }
 
     func record(_ event: String) { lock.withLock { _events.append(event) } }
     private var _logged: [String] = []
@@ -135,6 +138,7 @@ actor FakeTransport: PrinterTransport {
     }
 
     func setTrafficLog(_ log: TrafficLog?) {
+        wire.logHook(label)
         if log != nil { wire.recordLogged(label) }
     }
 }
@@ -159,4 +163,20 @@ func makeApp(_ wire: Wire, tool: Tool = .pos) -> AppModel {
     environment.usbSnapshots = { AsyncStream { $0.finish() } }
     environment.usbDiscover = { [] }
     return AppModel(settingsURL: temporarySettingsURL(), tool: tool, environment: environment)
+}
+
+extension AppModel {
+    /// Where a POS command accepted now would go.
+    var posDestination: PrinterDestination? {
+        try? dispatch.acceptSelected(.pos(POSPayload(steps: [], success: nil, effect: .none)), owner: .pos, detail: nil,
+                                     route: dispatch.posRoute).destination
+    }
+
+    /// Open and close the transport a G80 action accepted now would use.
+    func openG80() async throws {
+        let operation = try XCTUnwrap(g80.prepare(.send([])))
+        let link = try dispatch.transport(for: operation)
+        try await link.open()
+        await link.close()
+    }
 }

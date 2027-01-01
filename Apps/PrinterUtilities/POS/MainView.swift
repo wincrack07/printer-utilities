@@ -5,9 +5,26 @@ import PrinterKitUI
 import POSTestCore
 import PrinterUtilitiesModel
 
+/// A POS command that asks first. `prepare` accepts the operation when the alert opens; the
+/// alert shows its values and printer, and confirming sends exactly that operation.
+struct POSConfirm: View {
+    @EnvironmentObject private var model: POSAppModel
+    let label: String
+    let question: String
+    let prepare: @MainActor () -> PrinterOperation?
+
+    init(_ label: String, question: String, prepare: @escaping @MainActor () -> PrinterOperation?) {
+        self.label = label
+        self.question = question
+        self.prepare = prepare
+    }
+
+    var body: some View {
+        ConfirmedPrinterButton(label, question: question, prepare: prepare) { await model.run($0) }
+    }
+}
+
 struct MainView: View {
-    @Environment(\.printerDestination) private var destination
-    @Environment(\.printerDestinationPin) private var pin
     /// True while the shared console is open: the editor gives up height.
     var compact = false
     @EnvironmentObject private var model: POSAppModel
@@ -31,17 +48,16 @@ struct MainView: View {
                 }
             }
         }
-        .sheet(item: $model.mainSheet) {
-            SheetView(sheet: $0)
-                .environment(\.printerDestination, destination)
-                .environment(\.printerDestinationPin, pin)
-        }
+        .sheet(item: $model.mainSheet) { SheetView(sheet: $0) }
         .alert(Text("Different subnet"), isPresented: Binding(get: { model.subnetPrompt != nil },
-                                                             set: { if !$0 { model.subnetPrompt = nil } })) {
+                                                             set: { if !$0 { model.subnetPrompt = nil } }),
+               presenting: model.subnetPrompt) { prompt in
             Button("Cancel", role: .cancel) {}
-            Button("Send Anyway") { Task { await model.sendAnyway() } }
-        } message: {
-            Text(verbatim: model.subnetPrompt?.message ?? "")
+            // The operation this alert presented, captured now: dismissing the alert clears
+            // the prompt before the send starts.
+            Button("Send Anyway") { Task { await model.sendAnyway(prompt) } }
+        } message: { prompt in
+            Text(verbatim: prompt.message)
         }
         .onAppear {
             if let id = Launch.posWindow { openWindow(id: id) }
@@ -77,7 +93,6 @@ struct POSPortPanel: View {
 
 struct NetPanel: View {
     @EnvironmentObject private var model: POSAppModel
-    @Environment(\.printerDestination) private var destination
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -103,32 +118,20 @@ struct NetPanel: View {
                 HStack {
                     IPv4Field($model.newIP).frame(width: 220).accessibilityLabel(Text("New IP"))
                     ConfirmedPrinterButton(L("Set New IP"), question: L("Change the printer's IP address?")) {
-                        model.prepareNewIP().map { operation in
-                            PrinterOperation(detail: operation.newIP.description, destination: destination) {
-                                await model.setNewIP(operation)
-                            }
-                        }
+                        model.prepareNewIP()
+                    } perform: { operation in
+                        await model.setNewIP(operation)
                     }
                     .disabled(IPv4Octets(model.newIP) == nil)
-                    ConfirmedPrinterButton(L("DHCP Open"), question: L("Turn on DHCP on the printer?")) {
-                        await model.send(POSCommand.dhcp(enabled: true))
-                    }
-                    ConfirmedPrinterButton(L("DHCP Close"), question: L("Turn off DHCP on the printer?")) {
-                        await model.send(POSCommand.dhcp(enabled: false))
-                    }
+                    POSConfirm(L("DHCP Open"), question: L("Turn on DHCP on the printer?")) { model.prepareDHCP(enabled: true) }
+                    POSConfirm(L("DHCP Close"), question: L("Turn off DHCP on the printer?")) { model.prepareDHCP(enabled: false) }
                 }
             }
             GridRow {
                 Text("New ID")
                 HStack {
                     IPv4Field($model.newID).frame(width: 220).accessibilityLabel(Text("New ID"))
-                    ConfirmedPrinterButton(L("New ID"), question: L("Change the printer's ID?")) {
-                        model.prepareNewID().map { operation in
-                            PrinterOperation(detail: operation.newIP.description, destination: destination) {
-                                await model.setNewID(operation)
-                            }
-                        }
-                    }
+                    POSConfirm(L("New ID"), question: L("Change the printer's ID?")) { model.prepareNewID() }
                         .disabled(IPv4Octets(model.newID) == nil)
                 }
             }
@@ -204,18 +207,18 @@ struct ActionBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button("Print") { Task { await model.printContent() } }
+            Button("Print") { model.submit(model.preparePrint()) }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(model.autoSending)
-            Button("Cut Paper") { Task { await model.send(POSCommand.cutPaper) } }
-            Button("Open Cash Drawer") { Task { await model.send(POSCommand.openCashDrawer) } }
+            Button("Cut Paper") { model.submit(model.prepare(POSCommand.cutPaper)) }
+            Button("Open Cash Drawer") { model.submit(model.prepare(POSCommand.openCashDrawer)) }
             Button("Traditional") {
-                Task { await model.send { try POSCommand.traditional(model.settings.model).steps } }
+                model.submit(model.prepare { try POSCommand.traditional(model.settings.model).steps })
             }
-            Button("Print Self Test Page") { Task { await model.send(POSCommand.selfTest) } }
-            ConfirmedPrinterButton(L("Restore Factory"), question: L("Restore the printer's factory settings?")) {
-                await model.send(POSCommand.restoreFactory)
+            Button("Print Self Test Page") { model.submit(model.prepare(POSCommand.selfTest)) }
+            POSConfirm(L("Restore Factory"), question: L("Restore the printer's factory settings?")) {
+                model.prepare(POSCommand.restoreFactory)
             }
             Spacer()
             Button("Driver Print…") { model.mainSheet = .driverTest }

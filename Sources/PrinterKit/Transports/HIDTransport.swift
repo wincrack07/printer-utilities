@@ -19,10 +19,13 @@ public struct HIDPrinter: Sendable, Hashable {
     public let inputSize: Int
     /// Largest output report in bytes.
     public let outputSize: Int
+    /// The device's I/O Registry entry ID. An entry lives for one attach, so it tells a
+    /// replacement with identical descriptors on the same port apart. Nil when unknown.
+    public let registryEntryID: UInt64?
 
     /// A device description, for tests and fixtures.
     public init(vendorID: Int, productID: Int, locationID: UInt32?, product: String?, usagePage: Int?,
-                usage: Int?, inputSize: Int, outputSize: Int) {
+                usage: Int?, inputSize: Int, outputSize: Int, registryEntryID: UInt64? = nil) {
         self.vendorID = vendorID
         self.productID = productID
         self.locationID = locationID
@@ -31,6 +34,7 @@ public struct HIDPrinter: Sendable, Hashable {
         self.usage = usage
         self.inputSize = inputSize
         self.outputSize = outputSize
+        self.registryEntryID = registryEntryID
     }
 
     fileprivate init(_ device: IOHIDDevice) {
@@ -43,6 +47,9 @@ public struct HIDPrinter: Sendable, Hashable {
         usage = number(kIOHIDPrimaryUsageKey)?.intValue
         inputSize = number(kIOHIDMaxInputReportSizeKey)?.intValue ?? 0
         outputSize = number(kIOHIDMaxOutputReportSizeKey)?.intValue ?? 0
+        var entry: UInt64 = 0
+        registryEntryID = IORegistryEntryGetRegistryEntryID(IOHIDDeviceGetService(device), &entry) == KERN_SUCCESS
+            ? entry : nil
     }
 }
 
@@ -81,6 +88,23 @@ public actor HIDTransport: ChannelBackedTransport {
         self.init(name: name) {
             guard let device = match.devices().first else { throw TransportError.deviceNotFound("HID") }
             return try HIDChannel(device, reportID, reportSize)
+        }
+    }
+
+    /// Open exactly this attach of a discovered device: the one whose registry entry ID is
+    /// `device.registryEntryID`. Opening fails with ``TransportError/deviceNotFound(_:)`` when
+    /// that attach is gone, even if an identical device took its place, and always when the
+    /// description carries no registry entry ID.
+    public init(device: HIDPrinter, reportID: UInt8 = 1, reportSize: Int) {
+        let match = HIDMatch(vendorID: UInt16(truncatingIfNeeded: device.vendorID),
+                             productID: UInt16(truncatingIfNeeded: device.productID), locationID: device.locationID)
+        let name = String(format: "%04X:%04X", device.vendorID, device.productID)
+        let entry = device.registryEntryID
+        self.init(name: name) {
+            guard let entry, let found = match.devices().first(where: { HIDPrinter($0).registryEntryID == entry }) else {
+                throw TransportError.deviceNotFound("HID")
+            }
+            return try HIDChannel(found, reportID, reportSize)
         }
     }
 

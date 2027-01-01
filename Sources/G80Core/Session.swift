@@ -14,7 +14,7 @@ public actor Session {
   public private(set) var unconfirmed = false
 
   /// Inject a real or scripted transport and its protocol-specific routing.
-  public init(_ link: any PrinterTransport, kind: Interface, timeout: Duration = .seconds(2)) {
+  package init(_ link: any PrinterTransport, kind: Interface, timeout: Duration = .seconds(2)) {
     self.link = link
     self.kind = kind
     self.timeout = timeout

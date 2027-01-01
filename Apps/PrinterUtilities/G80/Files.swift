@@ -19,17 +19,9 @@ struct GalleryPanel: View {
         Spacer()
         LabeledContent(L("Images"), value: String(images.count)).fixedSize()
         Spacer()
-        Confirm("Download logos", "Replace the printer’s stored logos?") {
-          m.run { printer in
-            let gallery = images
-            let bytes = try await Task.detached { try G80.logos(gallery) }.value
-            try await printer.send([bytes])
-            m.alert = L("Wait for the red light before using the printer.")
-          }
-        }.disabled(images.isEmpty)
-        Confirm("Erase logos", "Erase the printer’s stored logos?") {
-          m.run { try await $0.send([G80.clearLogo]) }
-        }
+        Confirm("Download logos", "Replace the printer’s stored logos?") { m.prepare(.downloadLogos(images)) }
+          .disabled(images.isEmpty)
+        Confirm("Erase logos", "Erase the printer’s stored logos?") { m.prepare(.send([G80.clearLogo])) }
       }
       ScrollView {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 18) {
@@ -55,9 +47,7 @@ struct GalleryPanel: View {
             Text(L(["1×", "2× width", "2× height", "2×"][i])).tag(i)
           }
         }.pickerStyle(.segmented).labelsHidden()
-        Confirm("Print logo") {
-          m.run { try await $0.send([G80.printLogo(number, scale: scale)], skipUSBProbe: true) }
-        }
+        Confirm("Print logo") { m.preparePrintLogo(number, scale: scale) }
       }
     }.padding(16).disabled(m.timing)
   }
@@ -127,11 +117,11 @@ struct FirmwarePanel: View {
           ConfirmedPrinterButton(
             L("Flash firmware"), question: L("Erase application memory and flash this firmware?")
           ) {
-            // The bootloader and the image are fixed when the alert opens.
+            // The bootloader attach and the image are fixed when the alert opens.
             guard let device, let image else { return nil }
-            return PrinterOperation(detail: flashDetail, destination: device.product ?? L("Device connected")) {
-              flash(image, to: device)
-            }
+            return m.prepareFlash(image, to: device, detail: flashDetail)
+          } perform: { operation in
+            flash(operation)
           }
           .buttonStyle(.borderedProminent).disabled(device == nil || image == nil)
         }
@@ -226,10 +216,10 @@ struct FirmwarePanel: View {
     }
   }
 
-  private func flash(_ firmware: Firmware, to device: HIDPrinter) {
-    // Model.flash checks again that this bootloader is the only one present.
+  private func flash(_ operation: PrinterOperation) {
+    // The dispatch checks again that this very bootloader attach is the only one present.
     let start = Date()
-    let accepted = m.flash(firmware, to: device, progress: { phase in update(phase) }) { succeeded in
+    let accepted = m.flash(operation, progress: { phase in update(phase) }) { succeeded in
       flashStart = nil
       flashTime = Int(Date().timeIntervalSince(start))
       image = nil

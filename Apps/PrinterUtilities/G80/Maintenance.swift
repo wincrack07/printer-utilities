@@ -6,10 +6,7 @@ import PrinterUtilitiesModel
 struct StatisticsPanel: View {
   @EnvironmentObject var m: Model
   @State private var selected = Set<Counter>()
-  @State private var bluetooth = ""
-  @State private var name = ""
   @State private var reveal = false
-  @State private var password = ""
   private let labels: [Counter: String] = [
     .feed: "Feed lines", .printed: "Printed lines", .cuts: "Cuts", .opened: "Head openings",
     .empty: "Paper outs",
@@ -31,15 +28,11 @@ struct StatisticsPanel: View {
               }
               Divider()
               HStack {
-                Button(L("Load")) {
-                  m.run { m.counters = try await Counter.parse($0.query(G80.counters, length: 30)) }
-                }
+                Button(L("Load")) { m.submit(.readCounters) }
                 .accessibilityLabel(L("Load counters"))
                 Button(L("Select all")) { selected = Set(labels.keys) }  // G120
                 Spacer()
-                Confirm("Clear selected counters") {
-                  m.run { m.counters = try await $0.clear(selected) }
-                }
+                Confirm("Clear selected counters") { m.prepare(.clearCounters(selected)) }
               }
             }.padding(10)
           }
@@ -48,7 +41,7 @@ struct StatisticsPanel: View {
               reading("Status", m.status?.label)
               reading("Power supply", m.status?.voltage.map { $0.formatted() + " V" })
               reading("Head temperature", m.status?.temperature.map { "\($0) °" })
-              Button(L("Load status")) { m.run { m.status = try await $0.status() } }
+              Button(L("Load status")) { m.submit(.readStatus) }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }.padding(10)
           }
@@ -57,9 +50,9 @@ struct StatisticsPanel: View {
           TestsPanel()
           GroupBox("Wi-Fi / Bluetooth") {
             VStack(spacing: 10) {
-              wireless(.bluetooth, "Bluetooth name", $bluetooth)
-              wireless(.name, "Wi-Fi name", $name)
-              wireless(.password, "Wi-Fi password", $password)
+              wireless(.bluetooth, "Bluetooth name")
+              wireless(.name, "Wi-Fi name")
+              wireless(.password, "Wi-Fi password")
             }.padding(10)
           }
         }
@@ -75,8 +68,9 @@ struct StatisticsPanel: View {
     }
   }
 
-  private func wireless(_ field: Wireless, _ title: String, _ value: Binding<String>) -> some View {
-    HStack {
+  private func wireless(_ field: Wireless, _ title: String) -> some View {
+    let value = Binding(get: { m.wireless[field] ?? "" }, set: { m.wireless[field] = $0 })
+    return HStack {
       Text(L(title)).frame(width: 130, alignment: .leading)
       if field == .password && !reveal {
         SecureField("", text: value).accessibilityLabel(L(title))
@@ -91,18 +85,10 @@ struct StatisticsPanel: View {
             L(reveal ? "Hide password" : "Show password"))
         }
       }
-      Button(L("Load")) {
-        m.run(sensitive: field == .password) { printer in
-          let reply = try await printer.query(field.read, length: 24)
-          value.wrappedValue = try Wireless.parse(reply).replacingOccurrences(of: "\0", with: "")
-        }
-      }.accessibilityLabel(L("Load") + " " + L(title))
+      Button(L("Load")) { m.readWireless(field) }.accessibilityLabel(L("Load") + " " + L(title))
       if field != .bluetooth {
-        Confirm("Set", ask(L("Set") + " " + L(title))) {
-          m.run(sensitive: field == .password) {
-            try await $0.send([field.write(value.wrappedValue, encoding: m.encoding)])
-          }
-        }.accessibilityLabel(L("Set") + " " + L(title))
+        Confirm("Set", ask(L("Set") + " " + L(title))) { m.prepareWireless(field) }
+          .accessibilityLabel(L("Set") + " " + L(title))
       }
     }
   }
@@ -121,15 +107,13 @@ struct TestsPanel: View {
           spacing: 9
         ) {
           ForEach([PrinterTest.short, .long, .uniformity, .beep, .drawer], id: \.self) { test in
-            Confirm(test.rawValue) { m.run { try await $0.send([test.packet]) } }
+            Confirm(test.rawValue) { m.prepare(.send([test.packet])) }
           }
         }
         HStack {
           TextField(L("Cuts"), text: $count).frame(width: 80)
-          Confirm("Continuous cutting", ask(L("Cuts") + " × " + count)) {
-            m.run { try await $0.cuts(count) }
-          }
-          .disabled(count.isEmpty)
+          Confirm("Continuous cutting") { m.prepare(.cuts(count)) }
+            .disabled(count.isEmpty)
         }
         Divider()
         HStack {
@@ -137,9 +121,8 @@ struct TestsPanel: View {
             Toggle(L(job.rawValue), isOn: $jobs.contains(job))
           }
         }
-        Confirm("Command test", "Print the selected command tests?") {
-          m.run { try await $0.send(PrinterTest.jobs(jobs)) }
-        }.disabled(jobs.isEmpty)
+        Confirm("Command test", "Print the selected command tests?") { m.prepare(.send(PrinterTest.jobs(jobs))) }
+          .disabled(jobs.isEmpty)
       }.padding(10)
     }
   }
@@ -161,7 +144,7 @@ struct AdvancedPanel: View {
                 "Factory default",
                 "Clear all counters, write selected settings (including a new MAC if selected) and print a long self-test?"
               ) {
-                m.factoryDefault()  // G156
+                m.prepareFactoryDefault()  // G156
               }.disabled(m.admin == .locked)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
           }
@@ -170,34 +153,20 @@ struct AdvancedPanel: View {
             VStack(alignment: .leading, spacing: 10) {
               HStack {
                 ForEach([PrinterTest.sdram, .flash], id: \.self) { test in  // G138, G139
-                  Confirm(test.rawValue) { m.run { try await $0.send([test.packet]) } }
+                  Confirm(test.rawValue) { m.prepare(.send([test.packet])) }
                 }
               }
               HStack {
                 Button(L("Refresh statistics and status")) {  // G118
-                  m.run { printer in
-                    m.counters = try await Counter.parse(printer.query(G80.counters, length: 30))
-                    m.status = try await printer.status()
-                    tab = 3
-                  }
+                  m.submit(.refreshStatistics) { tab = 3 }
                 }
                 Button(L("Live status")) {  // G167
-                  m.run {
-                    m.status = try await Status($0.query(G80.live, length: 9, probe: false))
-                    tab = 3
-                  }
+                  m.submit(.liveStatus) { tab = 3 }
                 }
               }
               HStack {
-                Confirm("Clear error count") {
-                  m.run { m.counters = try await $0.clear([.errors]) }
-                }  // G126
-                Confirm("Clear all counters") {
-                  m.run {
-                    try await $0.send([G80.clearAll])
-                    m.counters = [:]
-                  }
-                }  // G127
+                Confirm("Clear error count") { m.prepare(.clearCounters([.errors])) }  // G126
+                Confirm("Clear all counters") { m.prepare(.clearAllCounters) }  // G127
               }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
           }

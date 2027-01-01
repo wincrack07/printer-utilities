@@ -130,3 +130,19 @@ func foundReply(mac: [UInt8], ip: [UInt8], dhcp: Bool = false, prefix: String = 
     out.append(contentsOf: [0x8C, 0x23, dhcp ? 1 : 0])
     return out
 }
+
+extension POSLink {
+    /// Send to `target` with a request the test always admits.
+    @discardableResult
+    func send(_ steps: [POSStep], to target: POSTarget) async throws -> Int {
+        try await send(steps, to: POSRequest(target: target, admit: {}))
+    }
+
+    /// Several writes without pauses to `target`, always admitted.
+    @discardableResult
+    func send(_ writes: [Data], to target: POSTarget) async throws -> Int { try await send(writes.steps, to: target) }
+
+    /// One write to `target`, always admitted.
+    @discardableResult
+    func send(_ data: Data, to target: POSTarget) async throws -> Int { try await send([POSStep(data)], to: target) }
+}

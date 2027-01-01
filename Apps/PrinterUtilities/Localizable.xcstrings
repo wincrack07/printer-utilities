@@ -3169,6 +3169,23 @@
         }
       }
     },
+    "Fallback: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fallback: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Respaldo: %@"
+          }
+        }
+      }
+    },
     "Feed" : {
       "localizations" : {
         "es" : {
@@ -8597,6 +8614,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Este Mac (%@) no está en la subred de la impresora (%@)."
+          }
+        }
+      }
+    },
+    "This bootloader cannot be identified. Reconnect it and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This bootloader cannot be identified. Reconnect it and try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede identificar este cargador de arranque. Vuelve a conectarlo e inténtalo de nuevo."
           }
         }
       }
