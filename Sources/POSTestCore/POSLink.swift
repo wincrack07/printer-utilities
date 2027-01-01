@@ -35,14 +35,19 @@ package struct POSRequest: Sendable {
     /// Told when a frame starts (true) and when it ended (false), so a window close or quit
     /// can wait for it.
     package let frame: (@Sendable (Bool) async -> Void)?
+    /// Told when a frame stopped after its first byte, before the frame counts as ended and
+    /// before the next queued call runs, so work queued behind it can be refused.
+    package let interrupted: (@Sendable () async -> Void)?
 
     /// A request for `target`, sent only while `admit` returns.
     package init(target: POSTarget, redaction: (@Sendable (Int) -> String)? = nil,
                  frame: (@Sendable (Bool) async -> Void)? = nil,
+                 interrupted: (@Sendable () async -> Void)? = nil,
                  admit: @escaping @Sendable () async throws -> Void) {
         self.target = target
         self.redaction = redaction
         self.frame = frame
+        self.interrupted = interrupted
         self.admit = admit
     }
 }
@@ -182,7 +187,9 @@ public actor POSLink {
     /// before the write. A frame (a step marked ``POSStep/frame``, with the steps it
     /// ``POSStep/continues``) that passed those checks is sent to the end, with its pauses and
     /// the connections it opens, even if the caller is cancelled; a transport error or the
-    /// deadline in the middle throws ``FrameInterrupted`` with the frame's bytes written.
+    /// deadline in the middle throws ``FrameInterrupted`` with the frame's bytes written, after
+    /// ``POSRequest/interrupted`` ran. A step whose bytes hold an NV definition or erasure
+    /// (``NVDefinition``) is a frame even when it is not marked as one.
     /// Returns the number of bytes written; throws ``POSPartialSend`` when it stopped after a
     /// step was written.
     @discardableResult
@@ -204,7 +211,9 @@ public actor POSLink {
                 var end = index
                 while steps[end].continues, end + 1 < steps.count { end += 1 }
                 let group = Array(steps[index...end])
-                let frame = group.count > 1 || steps[index].frame
+                // A step is a frame when it is marked as one, or when its bytes hold an NV
+                // definition or erasure however they were built (free-form bytes, a file).
+                let frame = group.count > 1 || steps[index].frame || NVDefinition.found(in: steps[index].data)
                 try Task.checkCancellation()
                 try await request.admit()
                 let link = try await transport(for: target, logged: request.redaction == nil)
@@ -225,6 +234,7 @@ public actor POSLink {
                             return .failure(error)
                         }
                     }.value
+                    if case .failure(let error) = result, error is FrameInterrupted { await request.interrupted?() }
                     await request.frame?(false)
                     let sent = try result.get()
                     total += sent

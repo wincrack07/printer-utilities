@@ -40,6 +40,12 @@ struct SharedConnectionBar: View {
         }
       }.disabled(app.barLocked)
       Spacer(minLength: 8)
+      if !app.restartNeeded.isEmpty {
+        // A frame stopped partway: nothing goes to that printer until it was switched off and on.
+        Label(L("Switch the printer off and on"), systemImage: "exclamationmark.triangle")
+          .foregroundStyle(.orange).lineLimit(1)
+        Button(L("Restarted")) { app.acknowledgeRestart() }
+      }
       if let activity = app.gate.longActivity {
         Label(activity.name, systemImage: "lock").foregroundStyle(.orange).lineLimit(1)
           .accessibilityLabel(GateText.owner(activity.owner) + " · " + activity.name)

@@ -116,6 +116,10 @@ public struct AppEnvironment {
     pos.isTargetLocked = { [weak self] in self?.targetLocked ?? false }
     dispatch.resolve = { [weak self] slot in self?.resolve(slot) }
     dispatch.name = { [weak self] key in self?.name(for: key) ?? "" }
+    dispatch.restartChanged = { [weak self] in
+      guard let self else { return }
+      restartNeeded = dispatch.restartNeeded
+    }
     dispatch.posConnectTimeout = { [weak self] in .seconds(self?.pos.settings.connectTimeout ?? 1) }
     dispatch.serialPresent = { [weak self] path in self?.connection.serialDevices.contains { $0.path == path } ?? false }
     // Every change of the list, selection or type clears what belongs to another printer at once.
@@ -598,6 +602,13 @@ public struct AppEnvironment {
       await connectConsole()
     }
   }
+
+  /// Printers whose last frame stopped partway (``PrinterDispatch/restartNeeded``): nothing
+  /// more is sent to them until ``acknowledgeRestart()``.
+  @Published public private(set) var restartNeeded: [String] = []
+
+  /// The user switched those printers off and on.
+  public func acknowledgeRestart() { dispatch.acknowledgeRestart() }
 
   /// Window closing: refuse and drop pending requests, stop AutoSend, G80's timers and
   /// action, Net Monitor and the console, wait for each and for admitted work, close the POS

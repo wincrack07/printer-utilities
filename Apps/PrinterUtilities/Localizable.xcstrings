@@ -7813,6 +7813,22 @@
         }
       }
     },
+    "Restarted" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restarted"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reiniciada"
+          }
+        }
+      }
+    },
     "Restore Factory" : {
       "localizations" : {
         "es" : {
@@ -9352,6 +9368,22 @@
         }
       }
     },
+    "Switch the printer off and on" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch the printer off and on"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apaga y enciende la impresora"
+          }
+        }
+      }
+    },
     "Switch the printer's USB port to printer class?" : {
       "localizations" : {
         "es" : {
@@ -9677,6 +9709,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The input data is empty!"
+          }
+        }
+      }
+    },
+    "The last transfer to this printer stopped partway. Switch it off and on first." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The last transfer to this printer stopped partway. Switch it off and on first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La última transferencia a esta impresora se detuvo a medias. Apágala y vuelve a encenderla primero."
           }
         }
       }

@@ -589,7 +589,8 @@ extension Parameters {
     case OperationRefused.destinationChanged, OperationRefused.windowClosed:
       return L("The printer selection changed before this command was sent. Nothing was sent.")
     case OperationRefused.noPrinter: return L(G80Error.target.rawValue)
-    case OperationRefused.interfaceGone, OperationRefused.queueUnavailable: return POSAppModel.message(for: error)
+    case OperationRefused.interfaceGone, OperationRefused.queueUnavailable, OperationRefused.restartNeeded:
+      return POSAppModel.message(for: error)
     case let error as TransportError: return GateText.transport(error)
     case let error as G80Error: return L(error.rawValue)
     case FirmwareFileError.shortRecord(let line):

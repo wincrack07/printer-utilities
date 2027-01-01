@@ -209,3 +209,157 @@ final class FrameTests: XCTestCase {
         XCTAssertEqual(wire.writes.filter { $0.hasPrefix("hid ") }.count, 2 + blocks.count + 1)
     }
 }
+
+// MARK: - Review of 4d31e6e
+
+extension FrameTests {
+    private func hex(_ data: Data) -> String { data.map { String(format: "%02X", $0) }.joined() }
+
+    /// B1: G80's Erase logos is itself an `FS q` definition. At every byte boundary, Cancel and
+    /// closing the window wait for the rest, and the frame counter covers it.
+    func testErasingG80LogosIsOneFrameAtEveryByteBoundary() async throws {
+        for n in 1..<G80.clearLogo.count {
+            let mock = MockTransport(replies: [echo], maxWrite: 1, holdAfter: G80.live.count + n)
+            let a = app(mock)
+            a.g80.run(try XCTUnwrap(a.g80.prepare(.send([G80.clearLogo]))))
+            guard await eventually(.seconds(3), { mock.holding }) else {
+                mock.releaseHold()
+                return XCTFail("no hold at \(n)")
+            }
+            XCTAssertEqual(a.dispatch.framesRunning, 1, "boundary \(n)")
+            var settled = false
+            if n.isMultiple(of: 2) {
+                a.windowClosed()
+                Task { @MainActor in
+                    await a.windowLifecycleSettled()
+                    settled = true
+                }
+            } else {
+                a.g80.cancel()
+            }
+            try await Task.sleep(for: .milliseconds(30))
+            XCTAssertTrue(a.g80.busy, "boundary \(n): the erasure is still being written")
+            XCTAssertFalse(settled, "boundary \(n): closing waits for it")
+            mock.releaseHold()
+            let done = await eventually { !a.g80.busy }
+            XCTAssertTrue(done)
+            await a.windowLifecycleSettled()
+            XCTAssertEqual(mock.written, G80.live + G80.clearLogo, "boundary \(n)")
+        }
+    }
+
+    /// B1: a definition in G80's editor is a frame: Cancel after its first byte sends the rest.
+    func testADefinitionInG80sEditorIsAFrame() async throws {
+        let mock = MockTransport(replies: [echo], maxWrite: 1, holdAfter: G80.live.count + 5)
+        let a = app(mock)
+        a.g80.hex = true
+        a.g80.editor = "1B40" + hex(G80.clearLogo)
+        a.g80.run(try XCTUnwrap(a.g80.prepareTransfer()))
+        guard await eventually(.seconds(3), { mock.holding }) else { mock.releaseHold(); return XCTFail() }
+        XCTAssertEqual(a.dispatch.framesRunning, 1)
+        a.g80.cancel()
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(a.g80.busy)
+        mock.releaseHold()
+        let done = await eventually { !a.g80.busy }
+        XCTAssertTrue(done)
+        XCTAssertEqual(mock.written, G80.live + Data([0x1B, 0x40]) + G80.clearLogo)
+    }
+
+    /// B1: a timed send of a definition is a frame: Stop after its first byte sends the rest.
+    func testATimedSendOfADefinitionIsAFrame() async throws {
+        let mock = MockTransport(maxWrite: 1, holdAfter: 4)
+        let a = app(mock)
+        a.g80.hex = true
+        a.g80.editor = hex(G80.clearLogo)
+        a.g80.interval = "20"
+        a.g80.toggleTimer(send: true)
+        guard await eventually(.seconds(3), { mock.holding }) else { mock.releaseHold(); return XCTFail() }
+        XCTAssertEqual(a.dispatch.framesRunning, 1)
+        a.g80.toggleTimer(send: true)
+        mock.releaseHold()
+        let stopped = await eventually { !a.g80.timing }
+        XCTAssertTrue(stopped)
+        XCTAssertEqual(mock.written, G80.clearLogo)
+    }
+
+    /// B1: POS bytes that hold a definition or erasure are a frame even when sent as free-form
+    /// bytes: cancelling after the first byte sends the rest.
+    func testPOSFreeFormDefinitionsAreFrames() async throws {
+        let definitions = [POSLogo.gsLClearAll, POSLogo.fsqClear, try POSLogo.gsLClear(kc1: 32, kc2: 32),
+                           try POSLogo.gs8LDownload(MonoBitmap(width: 8, height: 8), kc1: 32, kc2: 32)]
+        for bytes in definitions {
+            let mock = MockTransport(maxWrite: 1, holdAfter: 4)
+            let a = app(mock, tool: .pos)
+            let run = Task { await a.pos.send(Data([0x1B, 0x40]) + bytes) }
+            guard await eventually(.seconds(3), { mock.holding }) else { mock.releaseHold(); return XCTFail() }
+            XCTAssertEqual(a.dispatch.framesRunning, 1)
+            run.cancel()
+            try await Task.sleep(for: .milliseconds(30))
+            mock.releaseHold()
+            let ok = await run.value
+            XCTAssertTrue(ok)
+            XCTAssertEqual(mock.written, Data([0x1B, 0x40]) + bytes)
+        }
+    }
+
+    /// B1: a console write of a definition counts as a frame, so quitting waits for it.
+    func testAConsoleDefinitionCountsAsAFrame() async throws {
+        let mock = MockTransport(maxWrite: 1, holdAfter: 3)
+        let a = app(mock)
+        await a.connectConsole()
+        let write = try XCTUnwrap(a.prepareConsoleSend(G80.clearLogo))
+        let run = Task { await a.runConsole(write) }
+        guard await eventually(.seconds(3), { mock.holding }) else { mock.releaseHold(); return XCTFail() }
+        XCTAssertEqual(a.dispatch.framesRunning, 1)
+        mock.releaseHold()
+        await run.value
+        await a.disconnectConsole()
+        XCTAssertEqual(mock.written, G80.clearLogo)
+    }
+
+    /// N1: a frame that failed halfway: the send queued behind it is not sent, and nothing
+    /// more goes to that printer until the restart is acknowledged.
+    func testWorkQueuedBehindAFailedFrameIsNotSent() async throws {
+        let w = Wire(), b = Barrier(), a = makeApp(w)
+        a.updateSettings { $0.port = .net; $0.printerIP = "127.0.0.1" }
+        w.openHook = { _ in
+            if w.posTargets.count == 2 { await b.wait(); throw TransportError.disconnected }
+        }
+        let steps = try posSteps()
+        let frame = Task { await a.pos.send(steps) }
+        guard await eventually(.seconds(3), { b.entered }) else { b.release(); return XCTFail() }
+        let next = Task { await a.pos.send(Data([42])) }
+        let queued = await eventually { a.pos.pendingWork == 2 }
+        XCTAssertTrue(queued)
+        b.release()
+        let ok = await frame.value, sent = await next.value
+        XCTAssertFalse(ok)
+        XCTAssertFalse(sent, "the queued send is refused")
+        XCTAssertEqual(w.writes, ["net 127.0.0.1:9100 1C 71 02"])
+        XCTAssertEqual(a.restartNeeded, ["127.0.0.1:9100"])
+        XCTAssertEqual(a.pos.status, "The last transfer to this printer stopped partway. Switch it off and on first.")
+        let refused = await a.pos.send(Data([43]))
+        XCTAssertFalse(refused)
+        XCTAssertEqual(w.writes.count, 1)
+        a.acknowledgeRestart()
+        XCTAssertEqual(a.restartNeeded, [])
+        let after = await a.pos.send(Data([44]))
+        XCTAssertTrue(after)
+        XCTAssertEqual(w.writes.last, "net 127.0.0.1:9100 2C")
+    }
+
+    /// N1: AutoSend to a printer whose frame failed stops without sending.
+    func testAutoSendStopsAfterAFailedFrame() async throws {
+        let w = Wire(), a = makeApp(w)
+        a.updateSettings { $0.port = .net; $0.printerIP = "127.0.0.1" }
+        w.openHook = { _ in if w.posTargets.count == 2 { throw TransportError.disconnected } }
+        let ok = await a.pos.send(try posSteps())
+        XCTAssertFalse(ok)
+        let before = w.writes.count
+        a.pos.setAutoSend(true)
+        let stopped = await eventually { !a.pos.autoSending }
+        XCTAssertTrue(stopped)
+        XCTAssertEqual(w.writes.count, before)
+    }
+}

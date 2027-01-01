@@ -202,6 +202,9 @@ public enum OperationRefused: Error, Equatable, Sendable {
   case interfaceGone
   /// The print queue it was accepted for is not installed now, or no default is set.
   case queueUnavailable
+  /// A frame to this printer stopped partway: it may be waiting for the rest. Nothing more is
+  /// sent to it until the user confirms it was switched off and on.
+  case restartNeeded
 }
 
 /// Work that stopped after part of it reached the printer: `sent` of `total` steps were
@@ -295,6 +298,11 @@ public struct DriverSpooler: Sendable {
   /// Cancel, closing the window and quitting wait for it.
   public private(set) var framesRunning = 0
   private var frameWaiters: [CheckedContinuation<Void, Never>] = []
+  /// Printers (by endpoint, ``PrinterDispatch/endpoint(_:)``) whose last frame stopped
+  /// partway. Every operation for one of them is refused until ``acknowledgeRestart()``.
+  public private(set) var restartNeeded: [String] = []
+  /// Told when ``restartNeeded`` changes. Set by ``AppModel``.
+  var restartChanged: @MainActor () -> Void = {}
   /// How many admitted writes may have changed each group, and the last one that did. The
   /// app cannot tell whether a network address and a USB attach are the same printer, so a
   /// write to any printer counts.
@@ -460,6 +468,10 @@ public struct DriverSpooler: Sendable {
     try Task.checkCancellation()
     guard operation.dispatcher == identity else { throw OperationRefused.destinationChanged }
     guard !closing, operation.session == session else { throw OperationRefused.windowClosed }
+    if !restartNeeded.isEmpty,
+       ([operation.destination] + operation.probes.values).contains(where: { restartNeeded.contains(Self.endpoint($0).id) }) {
+      throw OperationRefused.restartNeeded
+    }
     for (slot, address) in operation.accepted {
       let live: PrinterAddress?
       if slot == .bootloader {
@@ -573,8 +585,9 @@ public struct DriverSpooler: Sendable {
       guardWrite = { _ in try await admit() }
     }
     let frame: @Sendable (Bool) async -> Void = { [weak self] began in await self?.noteFrame(began) }
+    let interrupted: @Sendable () async -> Void = { [weak self] in await self?.frameInterrupted(target) }
     return TransportRecipe(endpoint: Self.endpoint(target), build: make, admit: admit, guardWrite: guardWrite, frame: frame,
-                           token: token)
+                           interrupted: interrupted, token: token)
   }
 
   /// The endpoint a destination's transport reports.
@@ -608,8 +621,11 @@ public struct DriverSpooler: Sendable {
     }
     var redaction: (@Sendable (Int) -> String)?
     if operation.sensitive { redaction = { @Sendable count in PrinterDispatch.redactionNote(count) } }
+    let destination = operation.destination
     let request = POSRequest(target: target, redaction: redaction, frame: { [weak self] began in
       await self?.noteFrame(began)
+    }, interrupted: { [weak self] in
+      await self?.frameInterrupted(destination)
     }) { [weak self] in
       guard let self else { throw OperationRefused.windowClosed }
       try await self.admit(operation)
@@ -740,6 +756,22 @@ public struct DriverSpooler: Sendable {
     waiters.forEach { $0.resume() }
   }
 
+  /// A frame to `destination` stopped after its first byte: refuse everything for that printer
+  /// until the user confirms it was switched off and on. Runs before the next queued write.
+  func frameInterrupted(_ destination: PrinterDestination) {
+    let id = Self.endpoint(destination).id
+    guard !restartNeeded.contains(id) else { return }
+    restartNeeded.append(id)
+    restartChanged()
+  }
+
+  /// The user switched the printers named in ``restartNeeded`` off and on: they may be written again.
+  func acknowledgeRestart() {
+    guard !restartNeeded.isEmpty else { return }
+    restartNeeded = []
+    restartChanged()
+  }
+
   /// Wait until no frame is being written.
   public func framesEnded() async {
     while framesRunning > 0 {
@@ -772,18 +804,21 @@ private struct TransportRecipe: Sendable {
   let admit: @Sendable () async throws -> Void
   let guardWrite: @Sendable (Data) async throws -> Void
   let frame: @Sendable (Bool) async -> Void
+  let interrupted: @Sendable () async -> Void
   let token: UInt64?
 
   func make() -> AdmittedTransport {
-    AdmittedTransport(endpoint: endpoint, make: build, admit: admit, guardWrite: guardWrite, frame: frame, token: token)
+    AdmittedTransport(endpoint: endpoint, make: build, admit: admit, guardWrite: guardWrite, frame: frame,
+                      interrupted: interrupted, token: token)
   }
 }
 
 /// A transport made for one operation. Every open runs the operation's check first, and every
 /// write or exchange the write check (the operation's check, or the console's permit), so
 /// nothing is opened or written for a stale operation, even between the packets of one action.
-/// A write marked ``WriteOptions/frame`` is checked the same way, then runs in a task of its
-/// own: the caller's cancellation cannot cut it once its first byte may have left.
+/// A write marked ``WriteOptions/frame``, or whose bytes hold an NV definition or erasure
+/// (``NVDefinition``), is checked the same way, then runs in a task of its own: the caller's
+/// cancellation cannot cut it once its first byte may have left, and ``close()`` waits for it.
 actor AdmittedTransport: PrinterTransport {
   nonisolated let endpoint: TransportEndpoint
   /// Identifies a console transport for the console's permits.
@@ -793,6 +828,9 @@ actor AdmittedTransport: PrinterTransport {
   private let admit: @Sendable () async throws -> Void
   private let guardWrite: @Sendable (Data) async throws -> Void
   private let frame: @Sendable (Bool) async -> Void
+  private let interrupted: @Sendable () async -> Void
+  /// The frame being written, which a close waits for.
+  private var frameWrite: Task<Result<Void, any Error>, Never>?
   private var opened = false
   private var log: TrafficLog?
   private var logChanged = false
@@ -803,12 +841,14 @@ actor AdmittedTransport: PrinterTransport {
   /// operation.
   init(endpoint: TransportEndpoint, make: @escaping @Sendable () -> any PrinterTransport,
        admit: @escaping @Sendable () async throws -> Void, guardWrite: @escaping @Sendable (Data) async throws -> Void,
-       frame: @escaping @Sendable (Bool) async -> Void = { _ in }, token: UInt64? = nil) {
+       frame: @escaping @Sendable (Bool) async -> Void = { _ in }, interrupted: @escaping @Sendable () async -> Void = {},
+       token: UInt64? = nil) {
     self.endpoint = endpoint
     self.make = make
     self.admit = admit
     self.guardWrite = guardWrite
     self.frame = frame
+    self.interrupted = interrupted
     self.token = token
   }
 
@@ -843,19 +883,27 @@ actor AdmittedTransport: PrinterTransport {
   }
 
   func close() async {
+    // A frame being written (a console write, for example) is finished before the port closes.
+    if let frameWrite { _ = await frameWrite.value }
     await inner?.close()
     opened = false
   }
 
   func write(_ data: Data, options: WriteOptions) async throws {
     try await guardWrite(data)
-    if options.frame {
+    if options.frame || NVDefinition.found(in: data) {
+      var options = options
+      options.frame = true
       // The last check passed: from here the printer must get the whole frame.
       try Task.checkCancellation()
       await frame(true)
-      let result = await Task { () -> Result<Void, any Error> in
+      let task = Task { () -> Result<Void, any Error> in
         do { return .success(try await self.innerWrite(data, options: options)) } catch { return .failure(error) }
-      }.value
+      }
+      frameWrite = task
+      let result = await task.value
+      if frameWrite == task { frameWrite = nil }
+      if case .failure(let error) = result, error is FrameInterrupted { await interrupted() }
       await frame(false)
       try result.get()
     } else {

@@ -276,6 +276,8 @@ public enum POSSheet: Identifiable, Hashable {
             case .interfaceGone: return L("The network interface chosen for this is gone. Nothing was sent.")
             case .queueUnavailable:
                 return L("That print queue is not available, or macOS has no default printer. Choose a printer. Nothing was printed.")
+            case .restartNeeded:
+                return L("The last transfer to this printer stopped partway. Switch it off and on first.")
             }
         }
         if error is POSLinkError { return L("The printer selection changed before this command was sent. Nothing was sent.") }
