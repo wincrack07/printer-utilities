@@ -258,8 +258,9 @@ public struct AppEnvironment {
   // MARK: Window lifecycle
 
   /// The window appeared. Discovery starts after any close still in progress, so a quick
-  /// close and reopen never ends with discovery stopped.
+  /// close and reopen never ends with discovery stopped. Once the app quits nothing reopens.
   public func windowOpened() {
+    guard quitting == nil else { return }
     enqueueLifecycle {
       $0.gate.reopen()
       $0.dispatch.reopen()
@@ -605,11 +606,21 @@ public struct AppEnvironment {
 
   /// The app quits: new work is refused at once, then the window's whole shutdown runs (every
   /// frame written to the end, every port closed, so a serial port's close drains its queued
-  /// output), and only then does this return.
+  /// output), and only then does this return. Quitting is final: from the first call nothing
+  /// reopens (``windowOpened()`` does nothing), and a second call waits for the first.
   public func prepareToQuit() async {
+    if let quitting { return await quitting.value }
     windowClosed()
-    await windowLifecycleSettled()
+    let task = Task { @MainActor [weak self] in
+      guard let self else { return }
+      await windowLifecycleSettled()
+    }
+    quitting = task
+    await task.value
   }
+
+  /// Set by the first ``prepareToQuit()`` and never cleared.
+  private var quitting: Task<Void, Never>?
 
   /// Printers whose last frame stopped partway (``PrinterDispatch/restartNeeded``): nothing
   /// more is sent to them until ``acknowledgeRestart()``.

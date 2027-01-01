@@ -21,6 +21,9 @@ import PrinterUtilitiesModel
       alert.runModal()
       return .terminateCancel
     }
+    // Quitting is final: a second request joins the first, which replies once.
+    guard !quitting else { return .terminateLater }
+    quitting = true
     let app = self.app
     Task { @MainActor in
       await app.prepareToQuit()
@@ -28,6 +31,8 @@ import PrinterUtilitiesModel
     }
     return .terminateLater
   }
+
+  private var quitting = false
 }
 
 @main
