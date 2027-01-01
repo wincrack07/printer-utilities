@@ -436,7 +436,9 @@ extension Parameters {
     let link = try dispatch.transport(for: operation, at: target)
     if !operation.sensitive { await link.setTrafficLog(connection.log) }
     let kind = Self.interface(target)
-    let printer = Session(link, kind: kind, timeout: kind == .serial ? .milliseconds(500) : .seconds(2))
+    var rate = Session.slowestRate
+    if case .serial(_, let configuration) = target { rate = Session.bytesPerSecond(serial: configuration) }
+    let printer = Session(link, kind: kind, timeout: kind == .serial ? .milliseconds(500) : .seconds(2), bytesPerSecond: rate)
     if busy { opened.append(printer) }
     return (printer, link)
   }

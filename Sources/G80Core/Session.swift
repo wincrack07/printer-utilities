@@ -7,17 +7,23 @@ public actor Session {
   private let link: any PrinterTransport
   private let kind: Interface
   private let timeout: Duration
+  /// The link's speed used for deadlines and the size cap, in bytes a second.
+  private let rate: Int
   private var running = false
   private var stopping = false
   /// G014 Set when an Ethernet probe timed out or lacked the echo and the action
   /// ran anyway. The vendor did not gate TCP on the probe.
   public private(set) var unconfirmed = false
 
-  /// Inject a real or scripted transport and its protocol-specific routing.
-  package init(_ link: any PrinterTransport, kind: Interface, timeout: Duration = .seconds(2)) {
+  /// Inject a real or scripted transport and its protocol-specific routing. `bytesPerSecond`
+  /// is the link's speed (a serial port's, ``bytesPerSecond(serial:)``); writes never assume
+  /// more than ``slowestRate``.
+  package init(_ link: any PrinterTransport, kind: Interface, timeout: Duration = .seconds(2),
+               bytesPerSecond: Int = Session.slowestRate) {
     self.link = link
     self.kind = kind
     self.timeout = timeout
+    rate = max(1, min(bytesPerSecond, Self.slowestRate))
   }
 
   /// G034, G166 Finish pending I/O and release the handle.
@@ -66,23 +72,41 @@ public actor Session {
     try await link.exchange(bytes, responseLength: count, timeout: timeout)
   }
 
-  /// The largest write: at the slowest supported link (serial at 9600 baud, about 900
-  /// bytes a second) its deadline is 30 minutes. A larger write is refused before the port is
-  /// opened, so a frame never runs, and quitting never waits, longer than that.
-  public static let largestWrite = (1_800 - 10) * 900
+  /// The speed every write assumes at most, in bytes a second: serial at 9600 baud. USB and
+  /// the network are assumed no faster, so their deadlines stay generous; a slower serial
+  /// port uses its own rate.
+  public static let slowestRate = 900
 
-  /// A write's deadline: 10 s, plus its bytes at the slowest supported link (about 900 bytes a
-  /// second), so a serial gallery upload at 9600 baud can finish.
-  public static func writeDeadline(bytes: Int) -> Duration { .seconds(bytes / 900 + 10) }
+  /// A serial port's speed in bytes a second: its baud over the bits of one character
+  /// (start, data, parity, stop).
+  public static func bytesPerSecond(serial configuration: SerialConfiguration) -> Int {
+    let bits = 1 + configuration.dataBits + (configuration.parity == .none ? 0 : 1) + configuration.stopBits
+    return max(1, configuration.baud / bits)
+  }
+
+  /// The largest write at `bytesPerSecond`: its deadline is 30 minutes. A larger write is
+  /// refused before the port is opened, so a frame never runs, and quitting never waits,
+  /// longer than that.
+  public static func largestWrite(bytesPerSecond: Int) -> Int { (1_800 - 10) * max(1, bytesPerSecond) }
+
+  /// The largest write at ``slowestRate`` (9600 baud and every faster link).
+  public static let largestWrite = largestWrite(bytesPerSecond: slowestRate)
+
+  /// A write's deadline: 10 s, plus its bytes at `bytesPerSecond`.
+  public static func writeDeadline(bytes: Int, bytesPerSecond: Int = slowestRate) -> Duration {
+    .seconds(bytes / max(1, bytesPerSecond) + 10)
+  }
 
   /// Refuse, before anything is opened, bytes that could not be written within 30 minutes.
-  private static func fits(_ packets: [Data]) throws {
-    guard packets.allSatisfy({ $0.count <= largestWrite }) else { throw G80Error.tooLarge }
+  private func fits(_ packets: [Data]) throws {
+    let largest = Self.largestWrite(bytesPerSecond: rate)
+    guard packets.allSatisfy({ $0.count <= largest }) else { throw G80Error.tooLarge }
   }
 
   private func write(_ bytes: Data, frame: Bool = false) async throws {
-    try Self.fits([bytes])
-    try await link.write(bytes, options: .init(timeout: Self.writeDeadline(bytes: bytes.count), frame: frame))
+    try fits([bytes])
+    try await link.write(bytes, options: .init(timeout: Self.writeDeadline(bytes: bytes.count, bytesPerSecond: rate),
+                                               frame: frame))
   }
 
   /// G010–G012 Probe one independently selected interface.
@@ -106,7 +130,7 @@ public actor Session {
   /// cancellable, and once its first byte is written the packet is sent to the end.
   public func send(_ packets: [Data], skipUSBProbe: Bool = false, frame: Bool = false) async throws {
     guard !packets.isEmpty, packets.allSatisfy({ !$0.isEmpty }) else { throw G80Error.invalid }
-    try Self.fits(packets)
+    try fits(packets)
     try await transaction(probe: !(kind == .usb && skipUSBProbe)) {
       for data in packets {
         try Task.checkCancellation()
@@ -125,7 +149,7 @@ public actor Session {
   /// immediately before the write, after the port is open; throwing stops the tick unsent.
   public func timedSend(_ bytes: Data, check: @Sendable () async throws -> Void = {}) async throws {
     guard !bytes.isEmpty else { throw G80Error.invalid }
-    try Self.fits([bytes])
+    try fits([bytes])
     try await transaction(probe: false, keep: true) {
       if kind == .ethernet { try await link.discardInput() }
       try await check()
