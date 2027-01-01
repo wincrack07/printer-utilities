@@ -84,14 +84,14 @@ final class PathTests: XCTestCase {
         let interfaces = Interfaces([en0, en1])
         let app = makeApp(Wire(), interfaces: interfaces)
         app.pos.refreshLocalIP()
-        app.pos.localIP = en0.address
+        app.pos.localInterfaceID = en0.id
         let save = try XCTUnwrap(app.pos.prepareAutoIPSave(device: device, ip: "192.0.2.60", mask: "255.255.255.0",
                                                            gateway: "192.0.2.1", dhcp: false))
-        app.pos.localIP = en1.address
+        app.pos.localInterfaceID = en1.id
         await app.pos.autoIPSave(save)
         XCTAssertEqual(interfaces.datagrams.map(\.interface), [en0])
 
-        app.pos.localIP = en0.address
+        app.pos.localInterfaceID = en0.id
         let second = try XCTUnwrap(app.pos.prepareAutoIPSave(device: device, ip: "192.0.2.61", mask: "255.255.255.0",
                                                              gateway: "192.0.2.1", dhcp: false))
         interfaces.list = [en1]
@@ -105,7 +105,7 @@ final class PathTests: XCTestCase {
         let interfaces = Interfaces([en0])
         let app = makeApp(Wire(), interfaces: interfaces)
         app.pos.refreshLocalIP()
-        app.pos.localIP = en1.address
+        app.pos.localInterfaceID = en1.id
         XCTAssertNil(app.pos.prepareAutoIPSave(device: device, ip: "192.0.2.60", mask: "255.255.255.0", gateway: "192.0.2.1",
                                                dhcp: false))
         XCTAssertTrue(interfaces.datagrams.isEmpty)
@@ -116,7 +116,7 @@ final class PathTests: XCTestCase {
         let interfaces = Interfaces([en0])
         let app = makeApp(Wire(), found: [foundReply(device)], interfaces: interfaces)
         app.pos.refreshLocalIP()
-        app.pos.localIP = en0.address
+        app.pos.localInterfaceID = en0.id
         let search = app.pos.autoIP
         await search.search()
         XCTAssertEqual(search.devices, [device])
@@ -147,7 +147,7 @@ final class PathTests: XCTestCase {
         let interfaces = Interfaces([en0])
         let app = makeApp(Wire(), tool: nil, found: [foundReply(device)], interfaces: interfaces)
         app.pos.refreshLocalIP()
-        app.pos.localIP = en0.address
+        app.pos.localInterfaceID = en0.id
         await app.home.find()
         XCTAssertEqual(interfaces.datagrams.map(\.interface), [en0])
         interfaces.list = []

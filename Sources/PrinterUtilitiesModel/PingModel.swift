@@ -14,7 +14,8 @@ import SwiftUI
 
     public func start(host: String) {
         guard !running else { return }
-        guard IPv4Octets(host) != nil else {
+        // The validated address in its canonical form, never the text as typed.
+        guard let host = IPv4Octets(host)?.description else {
             lines.append(POSAppModel.message(for: POSError.invalidAddress(host)))
             return
         }

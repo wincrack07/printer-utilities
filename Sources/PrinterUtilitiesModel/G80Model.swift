@@ -243,7 +243,8 @@ extension Parameters {
 
   /// Gate refusals go to the footer notice. Other failures open an alert, as before.
   public func problem(_ error: Error) {
-    guard !Task.isCancelled else { return }
+    // A cancelled task (the window closing) still reports what reached the printer.
+    guard !Task.isCancelled || error is PartialSend || error is FrameInterrupted else { return }
     if error as? OperationRefused == .windowClosed { return }
     if let busy = error as? GateBusyError {
       notice = GateText.refusal(busy)
@@ -908,6 +909,7 @@ extension Parameters {
     if send {
       repeating = false
       timedOperation = nil
+      reportTimedStop()
     } else {
       monitoring = false
       monitorOperation = nil
@@ -986,16 +988,24 @@ extension Parameters {
           nextTick = .now + .seconds(1)
         }
         if repeating && nextSend <= .now, let timed = timedOperation, case .g80(.timedSend(let bytes, _)) = timed.command {
-          do { try await dispatch.admit(timed) } catch let refused as OperationRefused {
-            // This timed send is stale (another window session, another printer): it stops;
-            // a monitor sharing the loop goes on under its own operation.
-            repeating = false
-            timedOperation = nil
-            stoppedRepeating(refused)
+          do {
+            try await dispatch.admit(timed)
+            // The run is checked again right before the write: Stop or a refusal while the
+            // port opened sends nothing.
+            try await link.timedSend(bytes) { [weak self] in
+              guard let self else { throw TimedRunEnded(refused: nil) }
+              try await self.checkTimedRun(timed)
+            }
+          } catch let refused as OperationRefused {
+            timedRunStale(timed, refused)
+            continue
+          } catch let ended as TimedRunEnded {
+            if let refused = ended.refused { timedRunStale(timed, refused) }
             continue
           }
-          try await link.timedSend(bytes)
           timedSends += 1
+          // Stopped while this send was being written: the count shown includes it.
+          if timedOperation?.id != timed.id { reportTimedStop() }
           if self.current(operation) { lights[kind] = true }
           nextSend = .now + sendEvery
         }
@@ -1009,6 +1019,32 @@ extension Parameters {
       }
     }
     await printer?.stop()
+  }
+
+  /// A timed send run ended before its write: stopped (no reason) or refused.
+  private struct TimedRunEnded: Error {
+    let refused: OperationRefused?
+  }
+
+  /// Whether `timed` is still the running timed send, and still admitted.
+  private func checkTimedRun(_ timed: PrinterOperation) async throws {
+    guard repeating, timedOperation?.id == timed.id else { throw TimedRunEnded(refused: nil) }
+    do { try await dispatch.admit(timed) } catch let refused as OperationRefused { throw TimedRunEnded(refused: refused) }
+  }
+
+  /// This timed send is stale (another window session, another printer): it stops; a monitor
+  /// sharing the loop goes on under its own operation.
+  private func timedRunStale(_ timed: PrinterOperation, _ refused: OperationRefused) {
+    guard timedOperation?.id == timed.id else { return }
+    repeating = false
+    timedOperation = nil
+    stoppedRepeating(refused)
+  }
+
+  /// Stop was clicked: say how many sends completed.
+  private func reportTimedStop() {
+    guard timedSends > 0 else { return }
+    notice = String(format: L("Timed send stopped. Sends completed: %lld."), Int64(timedSends))
   }
 
   /// The timed send stopped after some sends: say how many, never “nothing was sent”.

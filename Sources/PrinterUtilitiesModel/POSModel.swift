@@ -50,7 +50,9 @@ public enum POSSheet: Identifiable, Hashable {
     @Published public var mainSheet: POSSheet?
     @Published public var advancedSheet: POSSheet?
     @Published public var localAddresses: [IPv4Interface] = []
-    @Published public var localIP = ""
+    /// The local interface chosen in Local IP, by identity (name and address): two interfaces
+    /// may share an address.
+    @Published public var localInterfaceID = ""
     @Published public var newIP = ""
     @Published public var newID = ""
     /// A network Set New IP waiting for Send Anyway, with the operation it would retry.
@@ -140,7 +142,7 @@ public enum POSSheet: Identifiable, Hashable {
 
     public func refreshLocalIP() {
         localAddresses = dispatch.interfaces()
-        if !localAddresses.contains(where: { $0.address == localIP }) { localIP = localAddresses.first?.address ?? "" }
+        if !localAddresses.contains(where: { $0.id == localInterfaceID }) { localInterfaceID = localAddresses.first?.id ?? "" }
     }
 
     // MARK: Accepting work
@@ -245,8 +247,8 @@ public enum POSSheet: Identifiable, Hashable {
     }
 
     public func report(_ error: Error) {
+        // Nothing was sent: the closed window needs no status. A partial send keeps its count.
         if error as? OperationRefused == .windowClosed { return }
-        if let partial = error as? PartialSend, partial.reason as? OperationRefused == .windowClosed { return }
         let text = Self.message(for: error)
         status = text
         log.append(error is GateBusyError ? .info : .error, Data(), note: text)
@@ -398,7 +400,7 @@ public enum POSSheet: Identifiable, Hashable {
             status = sends > 0 ? reason + " " + completed : reason
         } else if let error {
             if sends > 0 {
-                if error as? OperationRefused != .windowClosed { status = completed + " " + Self.reason(error) }
+                status = completed + " " + Self.reason(error)
             } else {
                 report(error)
             }
@@ -506,22 +508,57 @@ public enum POSSheet: Identifiable, Hashable {
         }
     }
 
-    /// A Wi-Fi module command as a confirmation shows it. Every argument is hidden unless the
-    /// command is a format known to carry no secret: a command or query without arguments,
-    /// `AT+SIP=…` (the module's IP) and `AT+LAP=ssid,key,gateway`, whose key alone is hidden.
+    /// A Wi-Fi module command as a confirmation shows it. Only strictly parsed formats known
+    /// to be public show their arguments: a bare `AT` command or query (`AT`, `AT+NAME`,
+    /// `AT+NAME?`), `AT+SIP=0` and `AT+SIP=1,<IPv4>` (the module's address), and
+    /// `AT+LAP=<ssid>,<key>,<IPv4 gateway>` with the key hidden, where a quoted SSID may hold
+    /// commas. Anything else shows its command name only, or nothing when it has none.
     public nonisolated static func redacted(wifiCommand command: String) -> String {
-        guard let equals = command.firstIndex(of: "=") else { return command }
-        let name = command[..<equals].trimmingCharacters(in: .whitespaces).uppercased()
-        var arguments = command[command.index(after: equals)...].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-        switch name {
-        case "AT+SIP":
-            break
-        case "AT+LAP" where arguments.count > 1:
-            arguments = arguments.indices.map { $0 == 1 ? G80Command.redacted : arguments[$0] }
-        default:
-            arguments = arguments.map { _ in G80Command.redacted }
+        if command.wholeMatch(of: #/AT(\+[A-Z0-9_]+\??)?/#) != nil { return command }
+        if let match = command.wholeMatch(of: #/AT\+SIP=(.*)/#) {
+            let arguments = String(match.1).split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            if arguments == ["0"] || (arguments.count == 2 && arguments[0] == "1" && IPv4Octets(arguments[1]) != nil) {
+                return command
+            }
         }
-        return String(command[...equals]) + arguments.joined(separator: ",")
+        if let match = command.wholeMatch(of: #/AT\+LAP=(.*)/#), let fields = wifiFields(String(match.1)), fields.count == 3,
+           IPv4Octets(fields[2]) != nil {
+            return "AT+LAP=" + [fields[0], G80Command.redacted, fields[2]].joined(separator: ",")
+        }
+        let name = command.prefixMatch(of: #/(?i)AT(\+[A-Z0-9_]+)?/#).map { String($0.output.0) } ?? ""
+        return name.isEmpty ? G80Command.redacted : name + " " + G80Command.redacted
+    }
+
+    /// Comma-separated fields, where a field in double quotes may hold commas. Nil when a
+    /// quote is unbalanced or appears inside a field.
+    nonisolated static func wifiFields(_ text: String) -> [String]? {
+        var fields: [String] = []
+        var field = ""
+        var quoted = false
+        var closed = false
+        for character in text {
+            if quoted {
+                field.append(character)
+                if character == "\"" {
+                    quoted = false
+                    closed = true
+                }
+            } else if character == "," {
+                fields.append(field)
+                field = ""
+                closed = false
+            } else if character == "\"" {
+                guard field.isEmpty else { return nil }
+                field.append(character)
+                quoted = true
+            } else {
+                guard !closed else { return nil }
+                field.append(character)
+            }
+        }
+        guard !quoted else { return nil }
+        fields.append(field)
+        return fields
     }
 
     /// NV graphics under kc1/kc2: kc2 must be one byte, checked before the confirmation opens,
@@ -617,8 +654,8 @@ public enum POSSheet: Identifiable, Hashable {
     /// The local interface chosen in Local IP, captured when work is accepted. Nil when none
     /// is chosen (the system picks); throws when one is chosen but no longer present.
     public func chosenInterface() throws -> IPv4Interface? {
-        guard !localIP.isEmpty else { return nil }
-        guard let interface = localAddresses.first(where: { $0.address == localIP }),
+        guard !localInterfaceID.isEmpty else { return nil }
+        guard let interface = localAddresses.first(where: { $0.id == localInterfaceID }),
               dispatch.interfaces().contains(interface) else {
             throw OperationRefused.interfaceGone
         }

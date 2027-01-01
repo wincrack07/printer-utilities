@@ -187,8 +187,11 @@ masks something. For these the log shows the length and “bytes not shown: they
 password or key” instead of the bytes, on a new port and on a reused held one. G80's Wi-Fi
 password write keeps its own protection: it is never logged.
 
-Confirmations mask every argument of a free-form Wi-Fi command unless its format is known
-and not secret (`AT+SIP` shows its address; `AT+LAP` shows the name and masks the key).
+A free-form Wi-Fi command shows its arguments only when it is a strictly parsed public
+format: a bare `AT` command or query, `AT+SIP=0` or `AT+SIP=1,<IPv4>`, and
+`AT+LAP=<ssid>,<key>,<IPv4>`, whose key is masked and whose quoted SSID may hold commas.
+Anything else shows only its command name (`AT+PASS ••••••••`), or only the mask when it has
+none, in the confirmation and the log (`POSAppModel.redacted(wifiCommand:)`).
 
 ## The console
 

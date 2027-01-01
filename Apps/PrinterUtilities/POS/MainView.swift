@@ -100,9 +100,9 @@ struct NetPanel: View {
             GridRow {
                 Text("Local IP")
                 HStack {
-                    Picker("Local IP", selection: $model.localIP) {
+                    Picker("Local IP", selection: $model.localInterfaceID) {
                         if model.localAddresses.isEmpty { Text(verbatim: "—").tag("") }
-                        ForEach(model.localAddresses) { Text(verbatim: "\($0.address) (\($0.name))").tag($0.address) }
+                        ForEach(model.localAddresses) { Text(verbatim: "\($0.address) (\($0.name))").tag($0.id) }
                     }
                     .labelsHidden().frame(width: 220)
                     Button("Refresh") { model.refreshLocalIP() }
