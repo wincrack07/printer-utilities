@@ -116,10 +116,12 @@ only from the live selection or an explicit typed destination:
   the choice resolves when the operation is accepted, so a printer that attaches later and
   sorts first makes the operation stale. A printer with neither a session nor a registry ID
   is never routed automatically.
-- **One check, at every write.** `PrinterDispatch.admit(_:)` (`Operations.swift:459`)
+- **One check, at every write.** `PrinterDispatch.admit(_:)` (`Operations.swift:502`)
   refuses when the operation comes from another dispatch (each `PrinterDispatch` has its own
   identity and stamps it on every operation it accepts), the task was cancelled, the window
-  closed since acceptance, any accepted slot now resolves to something else, or (Home's
+  closed since acceptance, a physical endpoint it writes to is quarantined or was since it
+  was accepted (see [Quarantine](#quarantine)), any accepted slot now resolves to something
+  else, or (Home's
   composite writes) a settings group changed since the reading its bytes were built from
   (see [home.md](home.md#values-written-whole)). For a
   bootloader it lists the bootloaders and requires exactly one, with the recorded registry
@@ -149,8 +151,10 @@ only from the live selection or an explicit typed destination:
 - **Quitting.** `AppDelegate` answers “later” and calls `AppModel.prepareToQuit()`: the same
   synchronous refusal as closing the window, then the whole `shutdown()` above, and only
   when it returned (every frame written, G80's session and the POS port closed) does it let
-  AppKit quit. A serial port's close runs `tcdrain`, so output still queued in the driver
-  reaches the printer before the process exits.
+  AppKit quit. A frame drains the serial driver before it succeeds (see [Frames](#frames));
+  a serial port's close runs `tcdrain` again for other output, up to its limit. Quitting is
+  final: the first `prepareToQuit()` latches, `windowOpened()` does nothing afterwards, and a
+  second quit request waits for the first.
 - **Nothing changes the destination under work.** `AppModel.targetLocked` still refuses bar
   changes, imports and Port Settings while work holds or waits for the gate; the check
   covers whatever gets past it.
@@ -167,10 +171,18 @@ as image data) or storing a broken image. A frame is checked before its first st
 probe and the wait before it stay cancellable. Once its first byte may have left, the rest
 runs in a task of its own that cancellation does not reach: every byte, its pauses and, over
 the network, the connection each later step opens. Cancel, closing the window and quitting
-wait for it; G80's footer says “Finishing the transfer…” and hides Cancel
-(`PrinterDispatch.framesRunning`, `framesEnded()`). A transport error or the write deadline
-still stops it, and the message gives the bytes sent of the total and asks to switch the
-printer off and on (`FrameInterrupted`).
+wait for it; G80's footer says “Finishing the transfer…” and hides Cancel, and stopping a
+timed send or AutoSend during one says the same (`PrinterDispatch.framesRunning`,
+`framesEnded()`). A transport error or the write deadline still stops it, and the message
+gives the bytes sent of the total, or says the delivery is unknown, and asks to switch the
+printer off and on (`FrameInterrupted`). Such a failure is always reported, also after Stop
+or Cancel.
+
+A frame succeeds only when every byte was written and, where the transport buffers, drained:
+`ChannelIO.write` runs the channel's `drain` within the frame's own deadline before it
+returns (serial: `tcdrain` on a helper thread). USB writes complete when the device took the
+transfer; TCP's `contentProcessed` means the network stack took the bytes, which is the most
+the app can observe.
 
 What is a frame is decided where the bytes reach a port, not by the button that built them:
 `POSLink.send` (every POS write) and `AdmittedTransport.write` (every G80 write and console
@@ -181,22 +193,53 @@ write) treat any write whose bytes hold an NV definition or erasure as a frame
 nothing is ever changed, only protected from cancellation. An `AdmittedTransport` closed
 while a frame is being written (the console's disconnect) waits for it first.
 
-After a frame stopped partway, its printer may be waiting for the rest, so nothing more is
-sent there: `PrinterDispatch.frameInterrupted` records the destination's endpoint (host and
-port, USB location or serial path) before the next queued call runs, and `admit` refuses
-every operation for it (`OperationRefused.restartNeeded`: “The last transfer to this printer
-stopped partway. Switch it off and on first.”). Work already queued behind the frame fails
-with that message, and AutoSend, G80's timed send and its monitor stop at their next check.
-The connection bar shows **Switch the printer off and on** with **Restarted**
-(`AppModel.acknowledgeRestart()`), which lets writes to it again. The console's own
-connection is not covered.
+### Quarantine
 
-**Deadlines.** A POS step has 30 s. A G80 write has 10 s plus its bytes at the slowest
-supported link (serial at 9600 baud, about 900 bytes a second: `Session.writeDeadline`), so a
-serial gallery upload can finish. A G80 write is at most `Session.largestWrite` (1 611 000
-bytes, a 30-minute deadline); a larger one is refused before the port is opened with “Too
-large to send in one transfer”. So no frame, and no quit waiting for one, lasts more than
-30 minutes. The bytes of every accepted write are unchanged.
+**The rule.** When a frame ends in any way other than every byte confirmed and drained, the
+physical endpoint it was written to is quarantined. That covers `FrameInterrupted` with a
+count, a first write that failed (its delivery is unknown, never “0 bytes”), a drain that did
+not finish, and a firmware transfer that failed after its first HID write. While an endpoint
+is quarantined, `admit` refuses every write to it (`OperationRefused.restartNeeded`: “The
+last transfer to this printer stopped partway. Switch it off and on first.”). Every operation
+accepted before the interruption is refused for good (`OperationRefused.startAgain`: “The
+printer was restarted after this was started. Start it again.”): acknowledging the restart
+does not revive queued work, AutoSend, a timer or an open confirmation; the user starts them
+again.
+
+It lives in one place: `PrinterDispatch.frameInterrupted(_:)` records it (from
+`AdmittedTransport.write` and `POSLink.send` for any frame failure, and from `Model.flash`)
+before the next queued call runs, and `checkQuarantine`, called by `admit(_:)` and nowhere
+else, enforces it. Each operation records its physical endpoints and the interruption count
+when it is accepted (`PrinterOperation.endpoints`, `epoch`).
+
+A physical endpoint is the USB location (a printer and its bootloader at the same port share
+it), the network host (every port, so Net Monitor on 4000 too), or the serial path. The
+console's writes count for the printer the console is pinned to, not its connection ID. An
+Auto Set IP Save may reach any network printer and Driver Print's queue any printer, so they
+are refused while any network endpoint, or any endpoint, is quarantined.
+
+The connection bar names each quarantined endpoint (**Switch POS-80 · USB 01100000 off and
+on**) with its own **Restarted** (`AppModel.acknowledgeRestart(_:)`); acknowledging one
+never releases another. A USB port is released by itself when the device now attached there
+is proven to be another one (another vendor or product ID, or another serial number where
+both report one). The same printer attached again, with a new session or registry entry,
+stays quarantined: unplugging a powered printer proves no restart. A network address stays
+quarantined until acknowledged, since a device that took the same address cannot be told
+apart.
+
+A write that merely contains `1C 71` (raster data, say) is treated as a frame: it runs to the
+end, and a failure of it quarantines its printer. Telling a real definition at a command
+boundary from image data would need a full command parser, so the app stays on the safe side.
+
+**Deadlines.** A POS step has 30 s; over serial at least its bytes at the line rate plus 10 s
+(`POSLink.serialDeadline`). A G80 write has 10 s plus its bytes at the link's speed: serial
+ports below 9600 baud (the bar offers 1200, 2400 and 4800) use their own rate, baud over the
+bits of one character (`Session.bytesPerSecond(serial:)`), and every other link assumes 9600
+baud, about 900 bytes a second (`Session.writeDeadline`). A G80 write is at most what that
+speed sends in 30 minutes (`Session.largestWrite(bytesPerSecond:)`: 1 611 000 bytes at 9600
+baud and faster, 214 800 at 1200); a larger one is refused before the port is opened with
+“Too large to send in one transfer”. So no G80 frame, and no quit waiting for one, lasts more
+than 30 minutes. The bytes of every accepted write are unchanged.
 
 | Sequence | Kind |
 | --- | --- |
@@ -238,34 +281,35 @@ for exactly its bytes on exactly that connection.
 ## Write paths
 
 Every function that can cause bytes to leave the app toward a printer or the network, and
-what guards it. File references are to `Sources/` unless they start with `Apps/`.
+what guards it. File references are to `Sources/` unless they start with `Apps/`. Every
+`admit` also applies the [quarantine](#quarantine).
 
 | Writer | Sends | Printer payload | Guard |
 | --- | --- | --- | --- |
 | `PrinterDispatch.transport(for:at:)` (`PrinterUtilitiesModel/Operations.swift`) | G80 actions, probes, timers | yes | `AdmittedTransport` runs `admit` on every open, write and exchange; a frame write (marked, or holding an NV definition) then runs to the end in its own task |
 | `PrinterDispatch.sendPOS(_:)` → `POSLink.send(_:to:)` (`POSTestCore/POSLink.swift`) | every POS command, Set New IP, New ID, Test Print, AutoSend, Home's POS jobs | yes | `admit` before each step and again after the port is opened, except inside a frame (marked, or holding an NV definition) |
-| `PrinterDispatch.firmwareTransport(_:)` (`:643`) | firmware image over HID | yes | `admit` once before the `HIDTransport` is made; the transfer is one frame |
-| `PrinterDispatch.connectConsole(_:on:)` (`:656`) | nothing until a write | no | `admit`, then an admitted transport bound to the connection |
-| `PrinterDispatch.writeConsole(_:on:)` (`:668`) | console bytes | yes | `admit`, then the permit for exactly those bytes on that connection |
-| `PrinterDispatch.sendDatagram(_:)` (`:687`) | Auto Set IP Save (UDP broadcast, port 9000) | yes: one device applies it by MAC | `admit`; refused if the interface captured at the click is gone |
-| `PrinterDispatch.printDriver(_:)` (`:700`) | Driver Print's direct test page to one macOS print queue | yes, through the driver | `admit` before and after listing queues; the queue chosen at the click, or the default resolved then; refused if missing, never another queue |
-| `PrinterDispatch.monitorFactory(_:)` (`:636`) | Net Monitor polls (TCP 4000) | status queries | a new admitted transport per reconnect; a refusal ends the monitor |
-| `PrinterDispatch.connectTest(host:timeout:)` (`:645`) | TCP connect test | no: opens and closes | canonical address only |
+| `PrinterDispatch.firmwareTransport(_:)` (`:694`) | firmware image over HID | yes | `admit` once before the `HIDTransport` is made; the transfer is one frame, and a failure after its first HID write quarantines the USB location |
+| `PrinterDispatch.connectConsole(_:on:)` (`:707`) | nothing until a write | no | `admit`, then an admitted transport bound to the connection |
+| `PrinterDispatch.writeConsole(_:on:)` (`:720`) | console bytes | yes | `admit` (quarantine checked for the printer the console is pinned to), then the permit for exactly those bytes on that connection |
+| `PrinterDispatch.sendDatagram(_:)` (`:739`) | Auto Set IP Save (UDP broadcast, port 9000) | yes: one device applies it by MAC | `admit` (refused while any network endpoint is quarantined); refused if the interface captured at the click is gone |
+| `PrinterDispatch.printDriver(_:)` (`:752`) | Driver Print's direct test page to one macOS print queue | yes, through the driver | `admit` before and after listing queues (refused while any endpoint is quarantined: the app cannot tell which device a queue drives); the queue chosen at the click, or the default resolved then; refused if missing, never another queue |
+| `PrinterDispatch.monitorFactory(_:)` (`:766`) | Net Monitor polls (TCP 4000) | status queries | a new admitted transport per reconnect; a refusal ends the monitor |
+| `PrinterDispatch.connectTest(host:timeout:)` (`:775`) | TCP connect test | no: opens and closes | canonical address only |
 | `AutoIP.search` from `AutoIPModel.search()` and Home's Find | UDP broadcast search, port 9000 | no: asks devices to answer | the chosen interface, captured at the click; refused if gone; no printer state |
 | `PingModel.start(host:)` (`PrinterUtilitiesModel/PingModel.swift:15`) | ICMP echo | no | stopped when the window closes |
 | Driver Print's “Printer…” (`Apps/PrinterUtilities/POS/Sheets.swift:468`) | the system print dialog | yes, through the driver | none in the app: macOS shows the queue and the user confirms it in the dialog |
 | `PrinterShell` / `HexConsole` in PrinterKitUI (`PrinterKitUI/Console.swift:188`) | console bytes on its own connection | yes | not used by the app; the standalone shell's own connection bar |
 
 Callers: G80 `Model.session(_:at:)` and `Model.link(_:at:)`
-(`PrinterUtilitiesModel/G80Model.swift:426`) for every action, the interface test's probes
-and both timers (`timerLoop`, `:966`, which checks the monitor's operation before each poll
+(`PrinterUtilitiesModel/G80Model.swift:434`) for every action, the interface test's probes
+and both timers (`timerLoop`, `:986`, which checks the monitor's operation before each poll
 and the timed send's own operation before each send, sharing one connection); `Model.flash`
-(`:634`); `POSAppModel.attempt(_:)` (`PrinterUtilitiesModel/POSModel.swift:208`) for every
+(`:659`); `POSAppModel.attempt(_:)` (`PrinterUtilitiesModel/POSModel.swift:208`) for every
 POS command, Set New IP, New ID and Test Print, and AutoSend with one operation for its
-whole run; `POSAppModel.autoIPSave` (`:688`); `POSAppModel.driverPrint` (`:729`);
+whole run; `POSAppModel.autoIPSave` (`:698`); `POSAppModel.driverPrint` (`:739`);
 `NetMonitorModel.start` (`PrinterUtilitiesModel/NetMonitorModel.swift:27`);
-`AppModel.connectConsole()` and `runConsole(_:)` (`PrinterUtilitiesModel/AppModel.swift:519`,
-`:573`).
+`AppModel.connectConsole()` and `runConsole(_:)` (`PrinterUtilitiesModel/AppModel.swift:527`,
+`:581`).
 
 Every network target is built from the validated, canonical address (`IPv4Octets`), never
 from the text as typed.

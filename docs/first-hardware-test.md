@@ -87,6 +87,11 @@ Expect: the same results as over USB.
 Write down: the printer's address, mask and gateway before you start, and any step that
 behaves differently from USB.
 
+Serial speeds start at 1200 baud. Below 9600 everything takes longer: at 1200 baud a
+full-size G80 logo (640 × 2304) takes about 26 minutes, and the app refuses a G80 write that
+could not finish in 30 minutes at the port's speed (“Too large to send in one transfer”). Use
+9600 baud or faster for logos.
+
 ## 7. One stored setting you can undo
 
 Use print density. In G80 Utility's Parameter Setting, read it and write down its value.
@@ -106,6 +111,14 @@ Logos come last, and only if the logos stored in the printer are expendable or y
 them saved elsewhere: downloading replaces every stored logo. Download one, print it, erase
 it, and write down each result. Do not switch the printer off or close the app while a logo
 is being sent.
+
+If a logo transfer is cut anyway (cable pulled, printer switched off), the app says how many
+bytes arrived, or that it cannot tell, and the bar shows **Switch** *printer* **off and on**
+with **Restarted**. Until you click **Restarted**, nothing is sent to that printer from any
+tool, the console included; other printers are not affected. Switch the printer off and on,
+click **Restarted**, then start again whatever was queued or repeating (AutoSend, a timed
+send, the monitor): none of it resumes by itself. Write down whether the printer printed
+garbage or kept a broken logo before the restart.
 
 ## 8. Settings that can cut you off
 

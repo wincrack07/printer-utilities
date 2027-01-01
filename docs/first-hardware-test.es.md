@@ -90,6 +90,12 @@ Lo esperado: los mismos resultados que por USB.
 Anota: la dirección, la máscara y la puerta de enlace de la impresora antes de empezar, y
 cualquier paso que se comporte distinto que por USB.
 
+Por serie, las velocidades empiezan en 1200 baudios. Por debajo de 9600 todo tarda más: a
+1200 baudios un logo G80 de tamaño completo (640 × 2304) tarda unos 26 minutos, y la app
+rechaza una escritura G80 que no podría terminar en 30 minutos a la velocidad del puerto
+(“Demasiado grande para enviarlo en una transferencia”). Usa 9600 baudios o más para los
+logos.
+
 ## 7. Un ajuste guardado que puedas deshacer
 
 Usa la densidad de impresión. En Parámetros (Parameter Setting) de G80 Utility, léela y
@@ -112,6 +118,15 @@ Los logos van al final, y solo si los logos guardados en la impresora no te impo
 tienes guardados en otro sitio: descargar reemplaza todos los logos guardados. Descarga uno,
 imprímelo, bórralo y anota cada resultado. No apagues la impresora ni cierres la app
 mientras se envía un logo.
+
+Si aun así se corta la transferencia de un logo (cable desconectado, impresora apagada), la
+app dice cuántos bytes llegaron, o que no puede saberlo, y la barra muestra **Apaga y
+enciende** *impresora* con **Reiniciada**. Hasta que pulses **Reiniciada**, no se envía nada
+a esa impresora desde ninguna herramienta, tampoco desde la consola; las demás impresoras no
+se ven afectadas. Apaga y enciende la impresora, pulsa **Reiniciada** y vuelve a iniciar lo
+que estuviera en cola o repitiéndose (AutoSend, un envío temporizado, el monitor): nada de
+eso se reanuda solo. Anota si la impresora imprimió basura o guardó un logo roto antes del
+reinicio.
 
 ## 8. Ajustes que pueden dejarte sin conexión
 
