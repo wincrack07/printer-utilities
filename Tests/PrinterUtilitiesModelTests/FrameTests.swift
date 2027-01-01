@@ -385,4 +385,23 @@ extension FrameTests {
         XCTAssertTrue(stopped)
         XCTAssertEqual(w.writes.count, before)
     }
+
+    /// N2: the bar moved to another printer while Home checked the new POS address: Home
+    /// leaves the bar and the remembered family alone, and says so.
+    func testHomeLeavesANewerSelectionAlone() async throws {
+        let w = Wire(), b = Barrier(), defaults = temporaryDefaults(), a = makeApp(w, tool: nil, defaults: defaults)
+        a.updateSettings { $0.port = .net; $0.printerIP = "127.0.0.1" }
+        a.home.setFamily(.pos)
+        w.openHook = { if $0.contains("127.0.0.2") { await b.wait() } }
+        let op = try XCTUnwrap(a.home.prepare(.address(ip: "127.0.0.2", mask: "255.0.0.0", gateway: "127.0.0.1")))
+        let run = Task { await a.home.run(op) }
+        guard await eventually(.seconds(3), { b.entered }) else { b.release(); return XCTFail() }
+        XCTAssertTrue(a.updateSettings { $0.printerIP = "127.0.0.3" })
+        b.release()
+        await run.value
+        XCTAssertEqual(a.pos.settings.printerIP, "127.0.0.3")
+        XCTAssertEqual(a.home.messages[.network], .failure("Sent. The printer selection changed meanwhile: nothing else was changed."))
+        let families = defaults.dictionary(forKey: HomeModel.familiesKey) as? [String: String]
+        XCTAssertNil(families?["tcp:127.0.0.2"])
+    }
 }

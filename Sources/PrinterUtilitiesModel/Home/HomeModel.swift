@@ -404,7 +404,15 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
     if let ip = home.follow {
       var old = ""
       if case .network(let host)? = home.operation.key?.address { old = host }
-      guard await answers(at: ip, after: home) else {
+      let answered = await answers(at: ip, after: home)
+      // The bar or the window moved on while the new address was checked: the newer choice
+      // stays, and nothing else (the bar, the remembered family) changes.
+      guard home.operation.session == app.dispatch.session, !app.dispatch.closing,
+            app.dispatch.currentKey == home.operation.key else {
+        messages[job] = .failure(L("Sent. The printer selection changed meanwhile: nothing else was changed."))
+        return
+      }
+      guard answered else {
         messages[job] = .failure(String(
           format: L("Sent, but the printer did not answer at %1$@. Still using %2$@. Turn it off and on, then use Find."),
           ip, old))

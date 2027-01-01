@@ -7878,6 +7878,22 @@
         }
       }
     },
+    "Sent. The printer selection changed meanwhile: nothing else was changed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent. The printer selection changed meanwhile: nothing else was changed."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado. La impresora seleccionada cambió mientras tanto: no se cambió nada más."
+          }
+        }
+      }
+    },
     "SN password" : {
       "extractionState" : "manual",
       "localizations" : {
