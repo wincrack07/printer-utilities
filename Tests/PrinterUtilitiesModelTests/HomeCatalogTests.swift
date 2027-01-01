@@ -20,6 +20,7 @@ final class HomeCatalogTests: XCTestCase {
             XCTAssertFalse(control.question.isEmpty, "\(control) has no confirmation question")
         }
         let keys = HomeJob.allCases.map(\.title) + HomeControl.allCases.map(\.title) + settings.map(\.question)
+            + settings.map(\.summaryTitle)
             + HomeCharacterSet.all.map(\.id) + AppLanguage.allCases.map(\.title)
         for key in keys {
             let entry = try XCTUnwrap(strings[key], "\(key) is missing from the catalog")

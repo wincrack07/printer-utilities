@@ -79,7 +79,7 @@ private struct PrinterHeader: View {
       .disabled(home.checking)
     }
     if home.family == .g80 {
-      Button {
+      let read = Button {
         Task { await home.readSettings() }
       } label: {
         HStack(spacing: 6) {
@@ -87,8 +87,9 @@ private struct PrinterHeader: View {
           Label(L("Read settings"), systemImage: "arrow.down.doc")
         }
       }
-      .buttonStyle(.borderedProminent)
       .disabled(!home.idle)
+      // The first step until the values are known; an ordinary button afterwards.
+      if home.current == nil { read.buttonStyle(.borderedProminent) } else { read }
     }
   }
 

@@ -41,16 +41,16 @@ model test compares Home's bytes with the existing builder's output.
 
 | Job | Control | G80 (G80 Utility) | Rows | POS (POS Printer Test) | Rows |
 | --- | --- | --- | --- | --- | --- |
-| Network | Current IP | `Parameter.ip`, `.gateway` read | G039, G040 | Not readable | — |
-| Network | Fixed address | `Parameters.write(.ip)`, `.write(.gateway)` | G067, G068 | `NetSettings.setAddressCommand` (IP, mask, gateway) | 131 |
+| Network | Current address | `Parameter.ip`, `.gateway` read | G039, G040 | Not readable | — |
+| Network | New IP address, Gateway, **Change address** | `Parameters.write(.ip)`, `.write(.gateway)` | G067, G068 | `NetSettings.setAddressCommand` (IP, mask, gateway) | 131 |
 | Network | DHCP on/off | Not offered | — | `POSCommand.dhcp(enabled:)` | 14, 15 |
 | Network | Find printers | `AutoIP.search` | POS 140 | `AutoIP.search` | 140 |
 | Printer (top of Home) | Check connection, network only | `LANTools.connectTest` (opens and closes TCP, writes nothing) | POS 8 | same | 8 |
+| Beep | On cut | `CutBeep.packet`, keeps the count and duration read; read `Parameter.beep` | G076–G078, G066 | `POSCommand.cutWithBeep` | 65 |
 | Beep | Beeper on/off | `DIP.packet`, bit 1; read `Parameter.dip`, `.bits` | G097, G103, G064, G065 | `POSCommand.buzzer` (POS-76 only) | 55 |
-| Beep | Beep on cut | `CutBeep.packet`, keeps the count and duration read; read `Parameter.beep` | G076–G078, G066 | `POSCommand.cutWithBeep` | 65 |
 | Characters | Chinese characters | `DIP.packet`, bit 3 | G099, G103 | Not offered | — |
 | Characters | Character set | `Parameter.page.setting` (= `CodePage.setting`); read `Parameter.page` | G079, G048 | `POSCommand.setPrinterCodePage` | 56 |
-| Characters | Print sample | `G80.transfer` of `Characters.txt` | G027 | `ContentBuffer.payload` + `PrintJobBuilder.job` of `Characters.txt` | 16 |
+| Characters | Print characters | `G80.transfer` of `Characters.txt` | G027 | `ContentBuffer.payload` + `PrintJobBuilder.job` of `Characters.txt` | 16 |
 | Paper and cutting | Paper width | `Parameter.width.setting`; read `Parameter.width` | G090, G058 | `POSCommand.paperWidth(index:)` | 66 |
 | Paper and cutting | Automatic cut | `DIP.packet`, bit 0 | G096, G103 | Not offered | — |
 | Paper and cutting | Print density | `Parameter.density.setting`; read `Parameter.density` | G088, G056 | `POSCommand.density(level:)` | 68 |
@@ -101,6 +101,22 @@ What the user typed or chose on the cards is kept in `HomeModel.form` for one pr
 family, and starts over when either changes. A choice gives way when a new read changes the
 value it was made against.
 
+What a row shows:
+
+- A G80 setting not read yet is dimmed and shows no value (no segment selected, “—” in a
+  menu) until **Read settings**, which stays the prominent button until then. Afterwards
+  the value read is selected.
+- A POS setting cannot be read: its row starts with nothing selected and, after a
+  successful **Set**, shows the value sent (`HomeForm.sent`) until the form starts over.
+- **Set** appears only while the row holds a choice that differs from that value
+  (`HomeModel.pending`). The address's button is **Change address**; it appears once the
+  new address (and mask, for POS) and gateway are valid and differ from the ones read.
+- **Beep** lists **On cut** (the cut beep) before **Beeper** (the buzzer switch). The specs
+  do not say when the buzzer sounds, so its row is not named after an occasion. The
+  confirmation calls the cut beep **Beep on cut**.
+- Print density shows the level numbers only: neither spec says which end prints darker
+  ([first-hardware-test.md](first-hardware-test.md) leaves it to the hardware test).
+
 ## Writes
 
 Each write is a `PrinterOperation` accepted by `PrinterDispatch.acceptSelected`:
@@ -123,7 +139,7 @@ Two G80 controls write a packet that also carries values Home did not change:
 | Group | Controls | The packet also carries |
 |---|---|---|
 | Software DIP (`DIP.packet`) | Beeper, Chinese characters, Automatic cut | the baud and the other five switches |
-| Cut beep (`CutBeep.packet`) | Beep on cut | the duration and the count |
+| Cut beep (`CutBeep.packet`) | On cut | the duration and the count |
 
 Those values come from the last read, so:
 
@@ -149,7 +165,9 @@ at the click, and is refused if that interface is gone.
 
 After a G80 setting, Home reads the field back and shows **Saved. The printer reports …**
 or says what it still reports. A POS setting shows **Sent. This printer cannot report the
-setting back.**
+setting back.** A setting's result shows under its own row (`HomeModel.messageSources`);
+a test action's under its card. A success leaves after a few seconds, a failure when the
+next action replaces it.
 
 Changing the address of a printer reached over the network tells the user, before the
 confirmation, where the printer will answer. Once the bytes are sent, Home checks before the

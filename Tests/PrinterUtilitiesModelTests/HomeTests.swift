@@ -266,6 +266,123 @@ final class HomeTests: XCTestCase {
         XCTAssertNil(app.home.value(.address), "values belong to the printer they were read from")
     }
 
+    // MARK: What a row shows
+
+    /// Before Read, a G80 setting shows no value and no change; after it, the value read is
+    /// selected and Set appears only for a different choice.
+    func testG80RowsWaitForTheReadThenShowTheValue() async throws {
+        let wire = Wire(), printer = ScriptedG80()
+        let app = await g80Home(wire, printer: printer, read: false)
+        let home = app.home
+        let readable: [HomeControl] = [.beeper, .cutBeep, .chineseMode, .autoCut, .characterSet, .paperWidth, .density]
+        for control in readable {
+            XCTAssertTrue(home.awaitsRead(control), "\(control)")
+            XCTAssertNil(home.request(control), "\(control) shows no value before the read")
+            XCTAssertFalse(home.pending(control), "\(control)")
+        }
+        XCTAssertNil(home.characterSetChoice)
+        XCTAssertNil(home.widthChoice)
+        XCTAssertNil(home.densityChoice)
+        XCTAssertEqual(home.sampleCharacterSet, HomeCharacterSet.all[0])
+        XCTAssertFalse(home.awaitsRead(.address), "an address is typed, never read first")
+        home.form.density = 9
+        XCTAssertFalse(home.pending(.density), "nothing to change before the value is known")
+        home.form.density = nil
+
+        await home.readSettings()
+        for control in readable {
+            XCTAssertFalse(home.awaitsRead(control), "\(control)")
+            XCTAssertNotNil(home.request(control), "\(control)")
+            XCTAssertEqual(home.request(control), home.known(control), "\(control) shows the value read")
+            XCTAssertFalse(home.pending(control), "\(control)")
+        }
+        XCTAssertEqual(home.request(.density), .density(5))
+        XCTAssertEqual(home.request(.paperWidth), .paperWidth(0))
+        XCTAssertEqual(home.request(.beeper), .beeper(true))
+
+        home.form.switches[.beeper] = true
+        XCTAssertFalse(home.pending(.beeper), "choosing the value it already has is no change")
+        home.form.switches[.beeper] = false
+        XCTAssertTrue(home.pending(.beeper))
+        home.form.density = 7
+        XCTAssertTrue(home.pending(.density))
+
+        // After Set, the printer reports the new value: no change is left.
+        home.form.widthIndex = 1
+        await home.run(try XCTUnwrap(home.prepare(try XCTUnwrap(home.request(.paperWidth)))))
+        XCTAssertEqual(home.messageSources[.paper], .paperWidth)
+        XCTAssertFalse(home.pending(.paperWidth))
+        await home.run(try XCTUnwrap(home.prepare(try XCTUnwrap(home.request(.beeper)))))
+        XCTAssertEqual(home.messages[.beep], .success("Saved. The printer reports Off."))
+        XCTAssertEqual(home.messageSources[.beep], .beeper, "the result shows under the row that was used")
+        XCTAssertFalse(home.pending(.beeper))
+    }
+
+    /// The read address and gateway fill the new address; Change address appears only for
+    /// a valid, different one.
+    func testG80AddressChangeIsPendingOnlyWhenItDiffers() async {
+        let wire = Wire()
+        let app = await g80Home(wire, read: false)
+        let home = app.home
+        XCTAssertFalse(home.pending(.address))
+        home.form.ip = "192.0.2.70"
+        XCTAssertFalse(home.pending(.address), "no gateway yet")
+        home.form.gateway = "192.0.2.1"
+        XCTAssertTrue(home.pending(.address))
+        home.form = HomeForm()
+
+        await home.readSettings()
+        XCTAssertEqual(home.form.ip, "192.0.2.50")
+        XCTAssertFalse(home.pending(.address), "the read address is no change")
+        home.form.ip = "192.0.2.070"
+        XCTAssertTrue(home.pending(.address))
+        home.form.ip = "192.0.2.50"
+        home.form.gateway = "192.0.2.254"
+        XCTAssertTrue(home.pending(.address))
+        home.form.gateway = "192.0.2"
+        XCTAssertFalse(home.pending(.address), "an invalid address cannot be sent")
+    }
+
+    /// A POS printer reports nothing: nothing is selected until chosen, and what was sent
+    /// stays shown as its value.
+    func testPOSRowsStartEmptyAndKeepWhatWasSent() async throws {
+        let wire = Wire()
+        let app = posHome(wire)
+        let home = app.home
+        for control in [HomeControl.cutBeep, .characterSet, .paperWidth, .density, .dhcp] {
+            XCTAssertFalse(home.awaitsRead(control), "\(control)")
+            XCTAssertNil(home.request(control), "\(control)")
+            XCTAssertFalse(home.pending(control), "\(control)")
+        }
+        home.form.density = 3
+        XCTAssertTrue(home.pending(.density))
+        await home.run(try XCTUnwrap(home.prepare(try XCTUnwrap(home.request(.density)))))
+        XCTAssertEqual(home.messages[.paper], .success("Sent. This printer cannot report the setting back."))
+        XCTAssertEqual(home.messageSources[.paper], .density)
+        XCTAssertEqual(home.known(.density), .density(3))
+        XCTAssertFalse(home.pending(.density), "what was sent is no longer a change")
+        home.form.density = 4
+        XCTAssertTrue(home.pending(.density))
+
+        app.selectUSB(printerB.id)
+        XCTAssertNil(home.known(.density), "what was sent belongs to the printer it went to")
+        XCTAssertNil(home.request(.density))
+    }
+
+    /// Test actions report at the bottom of their card, and a success can be dismissed.
+    func testTestActionsReportOnTheirCard() async {
+        let wire = Wire()
+        let app = posHome(wire)
+        await app.home.send(.cut)
+        let message = HomeMessage.success("Sent.")
+        XCTAssertEqual(app.home.messages[.test], message)
+        XCTAssertEqual(app.home.messageSources[.test], .cut)
+        app.home.dismiss(.success("Other"), for: .test)
+        XCTAssertEqual(app.home.messages[.test], message, "only the message shown is dismissed")
+        app.home.dismiss(message, for: .test)
+        XCTAssertNil(app.home.messages[.test])
+    }
+
     // MARK: POS bytes
 
     func testPOSJobsSendThePOSPrinterTestBytes() async throws {

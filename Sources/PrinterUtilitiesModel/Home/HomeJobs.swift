@@ -46,13 +46,13 @@ public enum HomeControl: String, CaseIterable, Sendable {
   case findPrinters
   /// The printer's buzzer.
   case beeper
-  /// A beep when the paper is cut.
+  /// A beep when the paper is cut (G80 `CutBeep`, POS cut with beep).
   case cutBeep
   /// Chinese (double-byte) characters.
   case chineseMode
   /// The character table for accented letters.
   case characterSet
-  /// Print the accents sample.
+  /// Print the characters sample.
   case printSample
   case paperWidth
   /// Cut automatically.
@@ -88,10 +88,10 @@ public enum HomeControl: String, CaseIterable, Sendable {
     case .dhcp: return "DHCP"
     case .findPrinters: return "Printers on this network"
     case .beeper: return "Beeper"
-    case .cutBeep: return "Beep on cut"
+    case .cutBeep: return "On cut"
     case .chineseMode: return "Chinese characters"
     case .characterSet: return "Character set"
-    case .printSample: return "Print sample"
+    case .printSample: return "Print characters"
     case .paperWidth: return "Paper width"
     case .autoCut: return "Automatic cut"
     case .density: return "Print density"
@@ -100,6 +100,9 @@ public enum HomeControl: String, CaseIterable, Sendable {
     case .drawer: return "Open drawer"
     }
   }
+
+  /// The name a confirmation gives the setting, read without its card (catalog key).
+  public var summaryTitle: String { self == .cutBeep ? "Beep on cut" : title }
 
   /// The confirmation question for a setting (catalog key).
   public var question: String {
@@ -235,6 +238,9 @@ public struct HomeForm: Equatable, Sendable {
   /// An index into ``HomeOptions/widths(for:)``.
   public var widthIndex: Int?
   public var density: Int?
+  /// Settings sent to a printer that cannot report them back (POS), by control: the row
+  /// shows them as the printer's value until the form starts over.
+  public var sent: [HomeControl: HomeRequest] = [:]
 
   public init() {}
 
@@ -519,7 +525,7 @@ public enum HomeSample {
 /// Texts Home builds from values.
 enum HomeText {
   static func detail(_ control: HomeControl, _ value: String) -> String {
-    String(format: L("%@: %@"), L(control.title), value)
+    String(format: L("%@: %@"), L(control.summaryTitle), value)
   }
 
   static func switchDetail(_ control: HomeControl, on: Bool) -> String {

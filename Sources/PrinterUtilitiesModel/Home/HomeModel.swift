@@ -64,6 +64,8 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
   @Published public private(set) var readings: HomeReadings?
   /// Each card's last result.
   @Published public private(set) var messages: [HomeJob: HomeMessage] = [:]
+  /// The control each card's last result belongs to, so it shows under that control's row.
+  @Published public private(set) var messageSources: [HomeJob: HomeControl] = [:]
   /// The header's last result (Read, Find).
   @Published public private(set) var status: HomeMessage?
   /// Cards with work in flight.
@@ -163,7 +165,7 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
       families[printer.identity] = family.rawValue
       defaults.set(families, forKey: Self.familiesKey)
       readings = nil
-      messages = [:]
+      clearMessages()
     }
     syncForm()
   }
@@ -214,7 +216,7 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
     syncForm()
     guard let readings, readings.key != key else { return }
     self.readings = nil
-    messages = [:]
+    clearMessages()
     status = nil
   }
 
@@ -231,21 +233,84 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
   /// The on/off choice shown for a switch: the one made, else the value read.
   public func choice(_ control: HomeControl) -> Bool? { form.switches[control] ?? isOn(control) }
 
-  /// The character set shown: the one chosen, else the one read, else the first.
-  public var chosenCharacterSet: HomeCharacterSet { form.characterSet ?? characterSet ?? HomeCharacterSet.all[0] }
+  /// The character set shown: the one chosen, else the one read. Nil when neither is known.
+  public var characterSetChoice: HomeCharacterSet? { form.characterSet ?? characterSet }
 
-  /// The paper width shown: the one chosen, else the one read, else the widest.
-  public var chosenWidth: Int {
+  /// The set the characters sample is printed in: the one shown, else the first.
+  public var sampleCharacterSet: HomeCharacterSet { characterSetChoice ?? HomeCharacterSet.all[0] }
+
+  /// The paper width shown, an index into ``HomeOptions/widths(for:)``: the one chosen,
+  /// else the one read. Nil when neither is known.
+  public var widthChoice: Int? {
     let widths = HomeOptions.widths(for: family ?? .pos)
     if let index = form.widthIndex, widths.indices.contains(index) { return index }
-    return value(.paperWidth).flatMap(widths.firstIndex) ?? widths.count - 1
+    return value(.paperWidth).flatMap(widths.firstIndex)
   }
 
-  /// The density shown: the one chosen, else the one read, else 5, within the family's range.
-  public var chosenDensity: Int {
+  /// The density shown: the one chosen, else the one read, within the family's range. Nil
+  /// when neither is known.
+  public var densityChoice: Int? {
     let levels = HomeOptions.densities(for: family ?? .pos)
-    let level = form.density ?? value(.density).flatMap(Int.init) ?? 5
+    guard let level = form.density ?? value(.density).flatMap(Int.init) else { return nil }
     return min(max(level, levels.lowerBound), levels.upperBound)
+  }
+
+  /// The request a setting's row shows: the choice made, else the value read. Nil when
+  /// nothing is chosen or known.
+  public func request(_ control: HomeControl) -> HomeRequest? {
+    switch control {
+    case .address: return .address(ip: form.ip, mask: form.mask, gateway: form.gateway)
+    case .dhcp: return form.dhcp.map(HomeRequest.dhcp)
+    case .beeper: return choice(control).map(HomeRequest.beeper)
+    case .cutBeep: return choice(control).map(HomeRequest.cutBeep)
+    case .chineseMode: return choice(control).map(HomeRequest.chineseMode)
+    case .autoCut: return choice(control).map(HomeRequest.autoCut)
+    case .characterSet: return characterSetChoice.map(HomeRequest.characterSet)
+    case .paperWidth: return widthChoice.map(HomeRequest.paperWidth)
+    case .density: return densityChoice.map(HomeRequest.density)
+    default: return nil
+    }
+  }
+
+  /// What the printer is known to hold for a setting: read from it (G80), or sent to it
+  /// from this form (a POS printer cannot report it). Nil when unknown.
+  public func known(_ control: HomeControl) -> HomeRequest? {
+    guard let family else { return nil }
+    if family == .pos { return form.sent[control] }
+    guard let readings = current else { return nil }
+    switch control {
+    case .address:
+      guard let ip = readings.ip, let gateway = readings.gateway else { return nil }
+      return .address(ip: ip, mask: "", gateway: gateway)
+    case .beeper: return readings.isOn(control).map(HomeRequest.beeper)
+    case .cutBeep: return readings.isOn(control).map(HomeRequest.cutBeep)
+    case .chineseMode: return readings.isOn(control).map(HomeRequest.chineseMode)
+    case .autoCut: return readings.isOn(control).map(HomeRequest.autoCut)
+    case .characterSet: return characterSet.map(HomeRequest.characterSet)
+    case .paperWidth: return readings.widthIndex.map(HomeRequest.paperWidth)
+    case .density: return readings.density.map(HomeRequest.density)
+    default: return nil
+    }
+  }
+
+  /// Whether a setting's current value must be read before it can be shown or changed:
+  /// a G80 value not read yet. The address is typed, so it never waits.
+  public func awaitsRead(_ control: HomeControl) -> Bool {
+    family == .g80 && control != .address && control.readable(by: .g80) && value(control) == nil
+  }
+
+  /// Whether a setting's row holds a change to send: something chosen or typed that differs
+  /// from what the printer is known to hold. Only then is its Set button shown.
+  public func pending(_ control: HomeControl) -> Bool {
+    guard let family, control.changesSetting, offers(control), !awaitsRead(control),
+          !setByHardwareSwitches(control), let request = request(control) else { return false }
+    guard case .address(let ip, let mask, let gateway) = request else { return request != known(control) }
+    let typed = (family == .g80 ? [ip, gateway] : [ip, mask, gateway]).map { IPv4Octets($0)?.description }
+    guard !typed.contains(nil) else { return false }
+    guard case .address(let knownIP, let knownMask, let knownGateway)? = known(control) else { return true }
+    let held = (family == .g80 ? [knownIP, knownGateway] : [knownIP, knownMask, knownGateway])
+      .map { IPv4Octets($0)?.description }
+    return typed != held
   }
 
   // MARK: Values
@@ -370,7 +435,7 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
                              identity: printer?.identity ?? "", family: family)
       }
     } catch {
-      messages[job] = .failure(Self.message(for: error))
+      report(.failure(Self.message(for: error)), for: request.control)
       return nil
     }
   }
@@ -385,9 +450,10 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
   /// Run an accepted request, then read the value back when the family can, and report.
   public func run(_ home: HomeOperation) async {
     let job = home.request.control.job
+    let control = home.request.control
     running.insert(job)
     defer { running.remove(job) }
-    messages[job] = nil
+    report(nil, for: control)
     let failure: Error?
     switch home.operation.command {
     case .g80:
@@ -401,7 +467,7 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
       }
     }
     if let failure {
-      messages[job] = .failure(Self.message(for: failure))
+      report(.failure(Self.message(for: failure)), for: control)
       return
     }
     if let ip = home.follow {
@@ -412,13 +478,13 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
       // stays, and nothing else (the bar, the remembered family) changes.
       guard home.operation.session == app.dispatch.session, !app.dispatch.closing,
             app.dispatch.currentKey == home.operation.key else {
-        messages[job] = .failure(L("Sent. The printer selection changed meanwhile: nothing else was changed."))
+        report(.failure(L("Sent. The printer selection changed meanwhile: nothing else was changed.")), for: control)
         return
       }
       guard answered else {
-        messages[job] = .failure(String(
+        report(.failure(String(
           format: L("Sent, but the printer did not answer at %1$@. Still using %2$@. Turn it off and on, then use Find."),
-          ip, old))
+          ip, old)), for: control)
         return
       }
       // The printer answers at the new address: the bar follows, and the printer keeps its
@@ -435,25 +501,43 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
         break
       }
       if app.pos.settings.printerIP != ip { app.pos.settings.printerIP = ip }
-      messages[job] = .success(String(format: L("Sent. Now using %@."), ip))
+      report(.success(String(format: L("Sent. Now using %@."), ip)), for: control)
       return
     }
     guard let readBack = home.readBack else {
-      messages[job] = .success(home.request.control.changesSetting
-                               ? L("Sent. This printer cannot report the setting back.") : L("Sent."))
+      // A POS printer cannot report a setting back: what was sent is what the row then shows.
+      if control.changesSetting { form.sent[control] = home.request }
+      report(.success(control.changesSetting
+                      ? L("Sent. This printer cannot report the setting back.") : L("Sent.")), for: control)
       return
     }
     let counts = changeCounts()
     if let error = await app.g80.outcome(of: readBack) {
-      messages[job] = .failure(L("Sent, but reading it back failed.") + " " + Self.message(for: error))
+      report(.failure(L("Sent, but reading it back failed.") + " " + Self.message(for: error)), for: control)
       return
     }
     merge(for: readBack, counts: counts)
-    let control = home.request.control
     let reported = value(control) ?? "—"
-    messages[job] = confirms(home.request)
+    report(confirms(home.request)
       ? .success(String(format: L("Saved. The printer reports %@."), reported))
-      : .failure(String(format: L("Sent, but the printer still reports %@. Turn it off and on, then read again."), reported))
+      : .failure(String(format: L("Sent, but the printer still reports %@. Turn it off and on, then read again."), reported)),
+           for: control)
+  }
+
+  /// Show a result under the row of the control it belongs to.
+  private func report(_ message: HomeMessage?, for control: HomeControl) {
+    messages[control.job] = message
+    messageSources[control.job] = control
+  }
+
+  private func clearMessages() {
+    messages = [:]
+    messageSources = [:]
+  }
+
+  /// Hide a card's result once it was seen, unless a newer one replaced it.
+  public func dismiss(_ message: HomeMessage, for job: HomeJob) {
+    if messages[job] == message { messages[job] = nil }
   }
 
   /// Whether the readings show the value the request wrote.

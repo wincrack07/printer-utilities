@@ -12,14 +12,19 @@ struct JobCard: View {
   let family: Tool
   @ObservedObject var home: HomeModel
 
+  /// A setting's result shows under its own row; tests and the sample report here.
+  private var reportsHere: Bool { !(home.messageSources[job]?.changesSetting ?? false) }
+
   var body: some View {
     GroupBox {
       VStack(alignment: .leading, spacing: 12) {
         content
-        if home.running.contains(job) {
-          ProgressView().controlSize(.small)
-        } else if let message = home.messages[job] {
-          MessageLine(message: message)
+        if reportsHere {
+          if home.running.contains(job) {
+            ProgressView().controlSize(.small)
+          } else if let message = home.messages[job] {
+            ResultLine(message: message, job: job, home: home)
+          }
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -36,8 +41,8 @@ struct JobCard: View {
     switch job {
     case .network: NetworkControls(family: family, home: home)
     case .beep:
-      if home.offers(.beeper) { SwitchRow(control: .beeper, home: home) }
       SwitchRow(control: .cutBeep, home: home)
+      if home.offers(.beeper) { SwitchRow(control: .beeper, home: home) }
     case .characters:
       if home.offers(.chineseMode) { SwitchRow(control: .chineseMode, home: home) }
       CharacterSetRow(home: home)
@@ -55,23 +60,83 @@ struct JobCard: View {
   }
 }
 
-/// A stored setting's Set button: asks first, naming the value and the printer.
-private struct SetButton: View {
-  let control: HomeControl
+/// A result line that leaves once read: a success after a few seconds, a failure when the
+/// next action replaces it.
+private struct ResultLine: View {
+  let message: HomeMessage
+  let job: HomeJob
   @ObservedObject var home: HomeModel
-  let request: () -> HomeRequest?
 
   var body: some View {
-    ConfirmedPrinterButton(L("Set"), question: L(control.question)) {
-      request().flatMap(home.prepare)
-    } perform: { operation in
-      await home.run(operation)
-    }
-    .accessibilityLabel(L("Set") + " · " + L(control.title))
+    MessageLine(message: message)
+      .task(id: message) {
+        guard !message.failed else { return }
+        try? await Task.sleep(for: .seconds(6))
+        home.dismiss(message, for: job)
+      }
   }
 }
 
-/// An on/off setting: the value read (G80), the choice and Set.
+/// A stored setting's Set button: shown only while its row holds a change, and asks first,
+/// naming the value and the printer.
+private struct SetButton: View {
+  let control: HomeControl
+  var label = L("Set")
+  @ObservedObject var home: HomeModel
+
+  var body: some View {
+    let pending = home.pending(control)
+    ConfirmedPrinterButton(label, question: L(control.question)) {
+      home.request(control).flatMap(home.prepare)
+    } perform: { operation in
+      await home.run(operation)
+    }
+    .accessibilityLabel(label + " · " + L(control.title))
+    // Kept in the layout so the row does not move when a change appears.
+    .opacity(pending ? 1 : 0)
+    .disabled(!pending)
+    .accessibilityHidden(!pending)
+  }
+}
+
+/// One setting: its title, the value shown (chosen, else read), Set while it differs, and
+/// the last result under it. A G80 value not read yet is dimmed until Read settings.
+private struct SettingRow<Value: View>: View {
+  let control: HomeControl
+  @ObservedObject var home: HomeModel
+  @ViewBuilder let value: () -> Value
+
+  var body: some View {
+    let waiting = home.awaitsRead(control)
+    VStack(alignment: .leading, spacing: 6) {
+      LabeledContent {
+        HStack {
+          value()
+          if !home.setByHardwareSwitches(control) { SetButton(control: control, home: home) }
+        }
+        .disabled(waiting)
+      } label: {
+        Text(L(control.title)).foregroundStyle(waiting ? .secondary : .primary)
+      }
+      RowResult(control: control, home: home)
+    }
+  }
+}
+
+/// The last result of a setting, under its row.
+private struct RowResult: View {
+  let control: HomeControl
+  @ObservedObject var home: HomeModel
+
+  var body: some View {
+    let job = control.job
+    if home.messageSources[job] == control, let message = home.messages[job] {
+      ResultLine(message: message, job: job, home: home)
+    }
+  }
+}
+
+/// An on/off setting: nothing selected until its value is known or chosen.
 private struct SwitchRow: View {
   let control: HomeControl
   @ObservedObject var home: HomeModel
@@ -81,59 +146,55 @@ private struct SwitchRow: View {
   }
 
   var body: some View {
-    LabeledContent(L(control.title)) {
-      HStack {
-        if home.setByHardwareSwitches(control) {
-          Text(L("DIP switches")).foregroundStyle(.secondary)
-        } else {
-          Picker(L(control.title), selection: choice) {
-            Text(L("On")).tag(Bool?.some(true))
-            Text(L("Off")).tag(Bool?.some(false))
-          }
-          .pickerStyle(.segmented).labelsHidden().fixedSize()
-          SetButton(control: control, home: home) { home.choice(control).map(request) }
-            .disabled(home.choice(control) == nil)
+    SettingRow(control: control, home: home) {
+      if home.setByHardwareSwitches(control) {
+        Text(L("DIP switches")).foregroundStyle(.secondary)
+      } else {
+        Picker(L(control.title), selection: choice) {
+          Text(L("On")).tag(Bool?.some(true))
+          Text(L("Off")).tag(Bool?.some(false))
         }
+        .pickerStyle(.segmented).labelsHidden().fixedSize()
       }
     }
   }
+}
 
-  private func request(_ on: Bool) -> HomeRequest {
-    switch control {
-    case .beeper: return .beeper(on)
-    case .cutBeep: return .cutBeep(on)
-    case .chineseMode: return .chineseMode(on)
-    default: return .autoCut(on)
+/// A menu of values, showing `unknown` while nothing is chosen or read.
+private struct ValuePicker<Tag: Hashable>: View {
+  let title: String
+  let selection: Binding<Tag?>
+  let unknown: String
+  let items: [(tag: Tag, text: String)]
+
+  var body: some View {
+    Picker(title, selection: selection) {
+      if selection.wrappedValue == nil { Text(verbatim: unknown).tag(Tag?.none) }
+      ForEach(items, id: \.tag) { Text(verbatim: $0.text).tag(Tag?.some($0.tag)) }
     }
+    .labelsHidden().fixedSize()
   }
 }
 
 private struct CharacterSetRow: View {
   @ObservedObject var home: HomeModel
 
-  private var choice: Binding<HomeCharacterSet> {
-    Binding(get: { home.chosenCharacterSet }, set: { home.form.characterSet = $0 })
+  private var choice: Binding<HomeCharacterSet?> {
+    Binding(get: { home.characterSetChoice }, set: { home.form.characterSet = $0 })
   }
 
   var body: some View {
-    LabeledContent(L("Character set")) {
-      HStack {
-        Picker(L("Character set"), selection: choice) {
-          ForEach(HomeCharacterSet.all) { Text(L($0.id)).tag($0) }
-        }
-        .labelsHidden().fixedSize()
-        SetButton(control: .characterSet, home: home) { .characterSet(home.chosenCharacterSet) }
-      }
+    SettingRow(control: .characterSet, home: home) {
+      // A table Home does not list shows by its own name.
+      ValuePicker(title: L("Character set"), selection: choice, unknown: home.value(.characterSet) ?? "—",
+                  items: HomeCharacterSet.all.map { ($0, L($0.id)) })
     }
     HStack {
-      if home.characterSet == nil, let value = home.value(.characterSet) {
-        Text(verbatim: value).foregroundStyle(.secondary)
-      }
       Spacer()
       Button {
-        Task { await home.send(.printSample(home.chosenCharacterSet)) }
+        Task { await home.send(.printSample(home.sampleCharacterSet)) }
       } label: {
-        Label(L("Print sample"), systemImage: "textformat")
+        Label(L("Print characters"), systemImage: "textformat")
       }
     }
   }
@@ -143,18 +204,13 @@ private struct WidthRow: View {
   let family: Tool
   @ObservedObject var home: HomeModel
 
-  private var choice: Binding<Int> { Binding(get: { home.chosenWidth }, set: { home.form.widthIndex = $0 }) }
+  private var choice: Binding<Int?> { Binding(get: { home.widthChoice }, set: { home.form.widthIndex = $0 }) }
 
   var body: some View {
     let widths = HomeOptions.widths(for: family)
-    LabeledContent(L("Paper width")) {
-      HStack {
-        Picker(L("Paper width"), selection: choice) {
-          ForEach(widths.indices, id: \.self) { Text(verbatim: widths[$0]).tag($0) }
-        }
-        .labelsHidden().fixedSize()
-        SetButton(control: .paperWidth, home: home) { .paperWidth(home.chosenWidth) }
-      }
+    SettingRow(control: .paperWidth, home: home) {
+      ValuePicker(title: L("Paper width"), selection: choice, unknown: "—",
+                  items: widths.indices.map { ($0, widths[$0]) })
     }
   }
 }
@@ -163,60 +219,47 @@ private struct DensityRow: View {
   let family: Tool
   @ObservedObject var home: HomeModel
 
-  private var level: Binding<Int> { Binding(get: { home.chosenDensity }, set: { home.form.density = $0 }) }
+  private var level: Binding<Int?> { Binding(get: { home.densityChoice }, set: { home.form.density = $0 }) }
 
   var body: some View {
-    let levels = HomeOptions.densities(for: family)
-    LabeledContent(L("Print density")) {
-      HStack {
-        Picker(L("Print density"), selection: level) {
-          ForEach(Array(levels), id: \.self) { Text(verbatim: String($0)).tag($0) }
-        }
-        .labelsHidden().fixedSize()
-        SetButton(control: .density, home: home) { .density(home.chosenDensity) }
-      }
+    SettingRow(control: .density, home: home) {
+      ValuePicker(title: L("Print density"), selection: level, unknown: "—",
+                  items: HomeOptions.densities(for: family).map { ($0, String($0)) })
     }
   }
 }
 
-/// The address the printer answers at, a fixed address, DHCP and Find.
+/// The address the printer answers at now, the fields that give it a new one, DHCP and Find.
 private struct NetworkControls: View {
   let family: Tool
   @ObservedObject var home: HomeModel
 
-  private var valid: Bool {
-    let form = home.form
-    return [form.ip, form.gateway].allSatisfy { IPv4Octets($0) != nil } && (family == .g80 || IPv4Octets(form.mask) != nil)
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       if let current = home.value(.address) ?? (home.printer?.kind == .tcp ? home.printer?.name : nil) {
-        LabeledContent(L("IP Address")) { Text(verbatim: current).textSelection(.enabled).monospacedDigit() }
+        LabeledContent(L("Current address")) { Text(verbatim: current).textSelection(.enabled).monospacedDigit() }
+        Divider()
       }
       Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-        field(L("New IP address"), $home.form.ip)
-        if family == .pos { field(L("Subnet Mask"), $home.form.mask) }
-        field(L("Gateway"), $home.form.gateway)
         GridRow {
-          Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-          SetButton(control: .address, home: home) {
-            .address(ip: home.form.ip, mask: home.form.mask, gateway: home.form.gateway)
-          }
-          .disabled(!valid)
+          field(L("New IP address"), $home.form.ip)
+        }
+        if family == .pos {
+          GridRow { field(L("Subnet Mask"), $home.form.mask) }
+        }
+        GridRow {
+          field(L("Gateway"), $home.form.gateway)
+          SetButton(control: .address, label: L("Change address"), home: home)
         }
       }
+      RowResult(control: .address, home: home)
       if home.offers(.dhcp) {
-        LabeledContent(L("DHCP")) {
-          HStack {
-            Picker(L("DHCP"), selection: $home.form.dhcp) {
-              Text(L("On")).tag(Bool?.some(true))
-              Text(L("Off")).tag(Bool?.some(false))
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
-            SetButton(control: .dhcp, home: home) { home.form.dhcp.map(HomeRequest.dhcp) }
-              .disabled(home.form.dhcp == nil)
+        SettingRow(control: .dhcp, home: home) {
+          Picker(L("DHCP"), selection: $home.form.dhcp) {
+            Text(L("On")).tag(Bool?.some(true))
+            Text(L("Off")).tag(Bool?.some(false))
           }
+          .pickerStyle(.segmented).labelsHidden().fixedSize()
         }
       }
       Divider()
@@ -224,11 +267,9 @@ private struct NetworkControls: View {
     }
   }
 
-  private func field(_ title: String, _ value: Binding<String>) -> some View {
-    GridRow {
-      Text(verbatim: title)
-      IPv4Field(value).frame(width: 170).accessibilityLabel(Text(verbatim: title))
-    }
+  @ViewBuilder private func field(_ title: String, _ value: Binding<String>) -> some View {
+    Text(verbatim: title)
+    IPv4Field(value).frame(width: 170).accessibilityLabel(Text(verbatim: title))
   }
 }
 

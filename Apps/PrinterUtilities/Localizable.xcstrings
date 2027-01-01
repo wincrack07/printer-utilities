@@ -1010,6 +1010,23 @@
         }
       }
     },
+    "On cut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On cut"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al cortar"
+          }
+        }
+      }
+    },
     "Beeper" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5812,6 +5829,40 @@
         }
       }
     },
+    "Current address" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current address"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirección actual"
+          }
+        }
+      }
+    },
+    "Change address" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change address"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambiar dirección"
+          }
+        }
+      }
+    },
     "No" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6950,19 +7001,19 @@
         }
       }
     },
-    "Print sample" : {
+    "Print characters" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Print sample"
+            "value" : "Print characters"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Imprimir muestra"
+            "value" : "Imprimir caracteres"
           }
         }
       }
