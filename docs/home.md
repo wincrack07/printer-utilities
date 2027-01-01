@@ -91,8 +91,15 @@ Each write is a `PrinterOperation` accepted by `PrinterDispatch.acceptSelected`:
 - POS: `POSPayload` run through `POSAppModel.attempt(_:)` on gate owner `.pos`.
 
 Settings confirm through `ConfirmedPrinterButton`; the question names the printer and the
-exact value. Test actions and the sample are one click. An operation accepted for one printer
-is refused if the bar points at another by the time it runs.
+exact value, taken from the bytes sent: an address in canonical form, and for beep on cut
+the on/off, duration and count the packet carries. Test actions and the sample are one
+click. An operation accepted for one printer is refused if the bar points at another by the
+time it runs, and that check runs again before each packet: a G80 fixed address is two
+setters, and if the printer changes after the first, Home says “1 of 2 steps sent” instead
+of success.
+
+**Find printers** sends from the interface chosen in POS Printer Test's Local IP, captured
+at the click, and is refused if that interface is gone.
 
 After a G80 setting, Home reads the field back and shows **Saved. The printer reports …**
 or says what it still reports. A POS setting shows **Sent. This printer cannot report the

@@ -136,6 +136,18 @@ zumbador, densidad y sensibilidad de marca negra. Cada uno abre su propia hoja.
 La consola se abre debajo de cualquiera de las dos herramientas. Registra el tráfico de
 ambas y puede enviar hexadecimal directo a la impresora seleccionada.
 
+El registro queda en memoria (las últimas 5.000 entradas) hasta que lo borras o cierras la
+app; solo sale de ahí cuando copias filas. Contiene cada byte enviado a una impresora y
+leído de ella, salvo:
+
+- las escrituras POS que llevan una clave Wi-Fi, un PIN Bluetooth o un comando Wi-Fi con
+  contraseña (Wi-Fi Set, Set All, Bluetooth): la fila muestra su tamaño y
+  «bytes ocultos: contienen una contraseña o clave»;
+- la contraseña Wi-Fi de la G80, al escribirla o leerla: ese intercambio no se registra.
+
+Revisa lo que copias antes de compartirlo: lo demás que escribas en un comando, como una
+dirección o un nombre de red, aparece tal como se envió.
+
 ![Consola hexadecimal debajo de POS Printer Test](docs/screenshots/app/es/pos-console.png)
 
 En [docs/screenshots/app](docs/screenshots/app/) hay capturas de cada pestaña y hoja, en
@@ -264,6 +276,8 @@ Lo que más ayuda ahora es un reporte con una impresora real. Abre un
 
 Empieza por acciones que solo leen (ajustes, contadores y estado) y por imprimir antes de
 guardar ajustes, y no actualices el firmware si no puedes recuperar la impresora.
+[docs/first-hardware-test.es.md](docs/first-hardware-test.es.md) indica los pasos en orden,
+del más seguro al más arriesgado, y qué anotar en cada uno.
 
 También son bienvenidas las correcciones y los pull requests. Corre `swift test` antes de
 abrir uno; lee [docs/architecture.md](docs/architecture.md) antes de cambiar cómo funcionan

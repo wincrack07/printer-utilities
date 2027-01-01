@@ -126,6 +126,17 @@ sensitivity. Each opens its own sheet.
 The console opens below either tool. It logs the traffic of both tools and can send raw
 hex to the selected printer.
 
+The log stays in memory (the last 5,000 entries) until you clear it or quit; it is saved
+only when you copy rows. It holds every byte sent to and read from a printer, except:
+
+- POS writes that carry a Wi-Fi key, a Bluetooth PIN or a Wi-Fi command with a password
+  (Wi-Fi Set, Set All, Bluetooth): the row shows their length and
+  “bytes not shown: they hold a password or key”;
+- G80's Wi-Fi password, written or read: that exchange is not logged at all.
+
+Check what you copy before you share it: anything else typed into a command, such as an
+address or a network name, is there as sent.
+
 ![The hex console below POS Printer Test](docs/screenshots/app/en/pos-console.png)
 
 More screenshots of every tab and sheet, in English and Spanish, are in
@@ -249,6 +260,8 @@ The most useful contribution right now is a report from a real printer. Open an
 
 Please start with read-only actions (reading settings, counters and status) and printing
 before you write settings, and do not flash firmware unless you can recover the printer.
+[docs/first-hardware-test.md](docs/first-hardware-test.md) lists the steps in order, from
+safest to riskiest, and what to write down at each one.
 
 Bug fixes and pull requests are welcome too. Run `swift test` before opening one; read
 [docs/architecture.md](docs/architecture.md) before changing how connections work, and

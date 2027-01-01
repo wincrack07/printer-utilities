@@ -86,7 +86,8 @@ The rule:
 
 Switching tools does nothing to connections: no port is opened, closed or probed until the
 other tool actually sends. Net Monitor (admin port 4000), Ping, Connect test, Auto Set IP
-search and Driver Print (CUPS) never touch the selected port and are not gated.
+search and Driver Print (CUPS) never touch the selected port and are not gated; each is
+listed under [Write paths](#write-paths).
 
 ## The destination is fixed when work is accepted
 
@@ -115,11 +116,14 @@ only from the live selection or an explicit typed destination:
   the choice resolves when the operation is accepted, so a printer that attaches later and
   sorts first makes the operation stale. A printer with neither a session nor a registry ID
   is never routed automatically.
-- **One check.** `PrinterDispatch.admit(_:)` (`Operations.swift:352`) refuses when the
-  task was cancelled, the window closed since acceptance, or any accepted slot now resolves
-  to something else. For a bootloader it lists the bootloaders and requires exactly one,
-  with the recorded registry entry. It runs after gate admission and immediately before the
-  transport is opened or written; the transport is never resolved again.
+- **One check, at every write.** `PrinterDispatch.admit(_:)` (`Operations.swift:435`)
+  refuses when the operation comes from another dispatch (each `PrinterDispatch` has its own
+  identity and stamps it on every operation it accepts), the task was cancelled, the window
+  closed since acceptance, or any accepted slot now resolves to something else. For a
+  bootloader it lists the bootloaders and requires exactly one, with the recorded registry
+  entry. It runs before every open, write and exchange, and again after every wait that
+  precedes a write (opening a port, a probe reply, a pause between steps), except inside a
+  frame (see [Frames](#frames)). The transport is never resolved again.
 - **Attribution.** Every G80 value read from a printer (form fields and their
   `FieldSource`, identity, model, Wi-Fi name and password, status, counters, interface
   lights) is published only if the operation's key is still the bar's.
@@ -131,46 +135,101 @@ only from the live selection or an explicit typed destination:
   that returns the operation when the alert opens, and a `perform` that runs exactly that
   operation. The alert shows its `destinationName` and `detail`. The subnet alert of Set New
   IP carries its operation (`presenting:`), so Send Anyway sends what was confirmed.
-- **Teardown.** Closing the window first closes the gate and calls
-  `PrinterDispatch.beginClosing()`, which starts a new window session. Every operation
-  accepted before, wherever it waits (the gate, the POS FIFO, a timer, the console), is
-  refused at its check. Then `AppModel.shutdown()` stops AutoSend, G80's timers and action,
-  Net Monitor and the console, awaits them, closes the POS link's idle port, and only then
-  stops USB discovery. The window's open and close run as one serial sequence.
+- **Teardown.** Closing the window first closes the gate, calls
+  `PrinterDispatch.beginClosing()`, which starts a new window session, and signals every
+  long-lived operation to stop (AutoSend, G80's timers and action, Net Monitor, Ping), all
+  synchronously and before anything is awaited. Every operation accepted before, wherever
+  it waits (the gate, the POS FIFO, a pause between steps, a timer, a port being opened, the
+  console), is refused at its next check. Then `AppModel.shutdown()` awaits AutoSend, G80,
+  Net Monitor and the console, closes the POS link's idle port, and only then stops USB
+  discovery. The window's open and close run as one serial sequence.
 - **Nothing changes the destination under work.** `AppModel.targetLocked` still refuses bar
   changes, imports and Port Settings while work holds or waits for the gate; the check
   covers whatever gets past it.
 
+## Frames
+
+A write is one or more steps. Admission is checked before each step and after each wait
+before it, so closing the window or a change of printer stops work between steps. A step
+never stops halfway.
+
+Some sequences are one protocol frame: the printer expects the rest once the first part
+arrives, and a stop in the middle leaves it waiting for data or storing a broken image. A
+frame is checked once, before its first step; once started it is sent to the end, its
+pauses are not cancelled, and closing the window waits for it.
+
+| Sequence | Kind |
+| --- | --- |
+| POS logo download `FS q` (`1C 71 n` header, then each image) | one frame (`POSStep.continues`, `POSTestCore/Logos.swift`) |
+| G80 firmware transfer (`Updater` over HID) | one frame: admitted once in `firmwareTransport`, then runs to the end |
+| POS print copies, QR (four commands), `FS p` / `GS L` print + feed + cut, sample + cut, the two sensitivity settings, Home's sample job | independent steps |
+| G80 setters, cuts, the three factory-default stages, interface-test probes, Home's address (two setters) | independent packets |
+| G80 timed send ticks, monitor polls, AutoSend sends, Net Monitor polls | independent: each is checked before it is sent |
+
+A stop after some steps went is reported as partial, with the count: “2 of 5 steps sent,
+then it stopped.” (`PartialSend`). It is never reported as success or as “Nothing was
+sent.” A repeating operation that stops (AutoSend, timed send) says how many sends
+completed.
+
+## Credentials in the traffic log
+
+An operation is marked sensitive when its bytes hold a password or key: POS Wi-Fi Set, Set
+All, Bluetooth (PIN and user command), and a free-form Wi-Fi command whose confirmation
+masks something. For these the log shows the length and “bytes not shown: they hold a
+password or key” instead of the bytes, on a new port and on a reused held one. G80's Wi-Fi
+password write keeps its own protection: it is never logged.
+
+Confirmations mask every argument of a free-form Wi-Fi command unless its format is known
+and not secret (`AT+SIP` shows its address; `AT+LAP` shows the name and masks the key).
+
+## The console
+
+The hex console writes only to the connection it opened. If the bar moves to another
+printer while it is connected, it stays on its printer, and the bar says so in orange
+(“Console: POS-80 A”); confirmations name the console's printer. Each write needs a permit
+for exactly its bytes on exactly that connection.
+
 ## Write paths
 
-Every function that can cause bytes to reach a printer, and how it is reached. File
-references are to `Sources/`.
+Every function that can cause bytes to leave the app toward a printer or the network, and
+what guards it. File references are to `Sources/` unless they start with `Apps/`.
 
-| Writer | Takes | Check |
-| --- | --- | --- |
-| `PrinterDispatch.transport(for:at:)` (`PrinterUtilitiesModel/Operations.swift:373`) | an operation; `at:` must be its destination or one of its probes | `AdmittedTransport.open()` (`:589`) runs `admit` on every open, then creates the port |
-| `PrinterDispatch.sendPOS(_:)` (`:433`) → `POSLink.send(_:to:)` (`POSTestCore/POSLink.swift:147`) | a `.pos` operation | `POSRequest.admit` at the request's queue turn (`POSLink.swift:155`), before the held port is reused or a new one opened |
-| `PrinterDispatch.firmwareTransport(_:)` (`:458`) | a `.firmware` operation for one bootloader registry entry | `admit` before the `HIDTransport` for that entry is made |
-| `PrinterDispatch.connectConsole(_:on:)` (`:471`) | a `.consoleConnect` operation | `admit`, then an admitted transport whose writes need a permit |
-| `PrinterDispatch.writeConsole(_:on:)` (`:478`) | a `.consoleWrite` operation for the open connection | `admit`, then the permit for exactly those bytes |
-| `PrinterDispatch.sendDatagram(_:exchange:)` (`:495`) | an `.autoIPSave` operation | `admit` before `AutoIP.save` |
-| `PrinterDispatch.monitorFactory(_:)` (`:506`) | a `.netMonitor` operation | a new admitted transport per reconnect |
-| `PrinterDispatch.connectTest(host:timeout:)` (`:514`) | a typed host | writes nothing: opens and closes TCP |
+| Writer | Sends | Printer payload | Guard |
+| --- | --- | --- | --- |
+| `PrinterDispatch.transport(for:at:)` (`PrinterUtilitiesModel/Operations.swift:458`) | G80 actions, probes, timers | yes | `AdmittedTransport` (`:684`) runs `admit` on every open, write and exchange |
+| `PrinterDispatch.sendPOS(_:)` (`:529`) → `POSLink.send(_:to:)` (`POSTestCore/POSLink.swift:182`) | every POS command, Set New IP, New ID, Test Print, AutoSend, Home's POS jobs | yes | `admit` before each step and again after the port is opened, except inside a frame |
+| `PrinterDispatch.firmwareTransport(_:)` (`:565`) | firmware image over HID | yes | `admit` once before the `HIDTransport` is made; the transfer is one frame |
+| `PrinterDispatch.connectConsole(_:on:)` (`:578`) | nothing until a write | no | `admit`, then an admitted transport bound to the connection |
+| `PrinterDispatch.writeConsole(_:on:)` (`:590`) | console bytes | yes | `admit`, then the permit for exactly those bytes on that connection |
+| `PrinterDispatch.sendDatagram(_:)` (`:609`) | Auto Set IP Save (UDP broadcast, port 9000) | yes: one device applies it by MAC | `admit`; refused if the interface captured at the click is gone |
+| `PrinterDispatch.printDriver(_:)` (`:622`) | Driver Print's direct test page to one macOS print queue | yes, through the driver | `admit` before and after listing queues; the queue chosen at the click, or the default resolved then; refused if missing, never another queue |
+| `PrinterDispatch.monitorFactory(_:)` (`:636`) | Net Monitor polls (TCP 4000) | status queries | a new admitted transport per reconnect; a refusal ends the monitor |
+| `PrinterDispatch.connectTest(host:timeout:)` (`:645`) | TCP connect test | no: opens and closes | canonical address only |
+| `AutoIP.search` from `AutoIPModel.search()` and Home's Find | UDP broadcast search, port 9000 | no: asks devices to answer | the chosen interface, captured at the click; refused if gone; no printer state |
+| `PingModel.start(host:)` (`PrinterUtilitiesModel/PingModel.swift:15`) | ICMP echo | no | stopped when the window closes |
+| Driver Print's “Printer…” (`Apps/PrinterUtilities/POS/Sheets.swift:468`) | the system print dialog | yes, through the driver | none in the app: macOS shows the queue and the user confirms it in the dialog |
+| `PrinterShell` / `HexConsole` in PrinterKitUI (`PrinterKitUI/Console.swift:188`) | console bytes on its own connection | yes | not used by the app; the standalone shell's own connection bar |
 
-Callers: G80 `Model.session(_:at:)` (`PrinterUtilitiesModel/G80Model.swift:383`) for every
-action, the interface test's probes and both timers (`timerLoop`, `:882`; `Session` opens
-per transaction, so each tick is checked); `Model.flash` (`:599`); `POSAppModel.attempt(_:)`
-(`PrinterUtilitiesModel/POSModel.swift:204`), called by `run(_:)` for every POS command, Set
-New IP, New ID and Test Print; AutoSend with one operation for its whole run (`:346`);
-`POSAppModel.autoIPSave` (`:539`); `NetMonitorModel.start`
-(`PrinterUtilitiesModel/NetMonitorModel.swift:47`); `AppModel.connectConsole()` and
-`runConsole(_:)` (`PrinterUtilitiesModel/AppModel.swift:516`, `:541`).
+Callers: G80 `Model.session(_:at:)` and `Model.link(_:at:)`
+(`PrinterUtilitiesModel/G80Model.swift:403`) for every action, the interface test's probes
+and both timers (`timerLoop`, `:936`, which checks the monitor's operation before each poll
+and the timed send's own operation before each send, sharing one connection); `Model.flash`
+(`:605`); `POSAppModel.attempt(_:)` (`PrinterUtilitiesModel/POSModel.swift:206`) for every
+POS command, Set New IP, New ID and Test Print, and AutoSend with one operation for its
+whole run; `POSAppModel.autoIPSave` (`:643`); `POSAppModel.driverPrint` (`:684`);
+`NetMonitorModel.start` (`PrinterUtilitiesModel/NetMonitorModel.swift:27`);
+`AppModel.connectConsole()` and `runConsole(_:)` (`PrinterUtilitiesModel/AppModel.swift:519`,
+`:573`).
+
+Every network target is built from the validated, canonical address (`IPv4Octets`), never
+from the text as typed.
 
 Home adds no writer. Its G80 jobs are `G80Command.labeled` (packets from an existing
 builder, plus the confirmation's value) and `G80Command.readFields`, run by
 `Model.outcome(of:)`, which reaches `Model.session(_:at:)` like every other G80 action. Its
 POS jobs are `POSPayload`s run by `POSAppModel.attempt(_:)`. Check connection calls
-`connectTest`; Find calls `AutoIP.search`, as Auto Set IP's Search does.
+`connectTest`; Find calls `AutoIP.search` from the interface chosen in Local IP, as Auto Set
+IP's Search does.
 
 Nothing else can write with live state:
 

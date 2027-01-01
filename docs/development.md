@@ -92,7 +92,9 @@ Do not click Find for a screenshot: it broadcasts on the local network.
 
 ## Further reading
 
-- [architecture.md](architecture.md): targets, the shared connection gate, USB
-  auto-detection, firmware flashing.
+- [architecture.md](architecture.md): targets, the shared connection gate, write paths,
+  frames, USB auto-detection, firmware flashing.
+- [first-hardware-test.md](first-hardware-test.md): the order to try the app on real
+  printers.
 - [PrinterKit.md](PrinterKit.md): examples and hardware limitations of the transport library.
 - [specs/README.md](specs/README.md): the interoperability specifications.
