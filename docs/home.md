@@ -109,8 +109,9 @@ What a row shows:
 - A POS setting cannot be read: its row starts with nothing selected and, after a
   successful **Set**, shows the value sent (`HomeForm.sent`) until the form starts over.
 - **Set** appears only while the row holds a choice that differs from that value
-  (`HomeModel.pending`). The address's button is **Change address**; it appears once the
-  new address (and mask, for POS) and gateway are valid and differ from the ones read.
+  (`HomeModel.pending`). The address's button, **Change address**, is always shown and
+  is enabled once the new address (and mask, for POS) and gateway are valid and differ from
+  the ones read.
 - **Beep** lists **On cut** (the cut beep) before **Beeper** (the buzzer switch). The specs
   do not say when the buzzer sounds, so its row is not named after an occasion. The
   confirmation calls the cut beep **Beep on cut**.

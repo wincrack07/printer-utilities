@@ -318,8 +318,8 @@ final class HomeTests: XCTestCase {
         XCTAssertFalse(home.pending(.beeper))
     }
 
-    /// The read address and gateway fill the new address; Change address appears only for
-    /// a valid, different one.
+    /// The read address and gateway fill the new address; Change address is enabled only
+    /// for a valid, different one.
     func testG80AddressChangeIsPendingOnlyWhenItDiffers() async {
         let wire = Wire()
         let app = await g80Home(wire, read: false)

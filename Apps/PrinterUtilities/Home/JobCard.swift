@@ -77,15 +77,17 @@ private struct ResultLine: View {
   }
 }
 
-/// A stored setting's Set button: shown only while its row holds a change, and asks first,
-/// naming the value and the printer.
+/// A stored setting's Set button: shown only while its row holds a change (or always, and
+/// disabled until then, when `alwaysShown`), and asks first, naming the value and the printer.
 private struct SetButton: View {
   let control: HomeControl
   var label = L("Set")
+  var alwaysShown = false
   @ObservedObject var home: HomeModel
 
   var body: some View {
     let pending = home.pending(control)
+    let shown = pending || alwaysShown
     ConfirmedPrinterButton(label, question: L(control.question)) {
       home.request(control).flatMap(home.prepare)
     } perform: { operation in
@@ -93,9 +95,9 @@ private struct SetButton: View {
     }
     .accessibilityLabel(label + " · " + L(control.title))
     // Kept in the layout so the row does not move when a change appears.
-    .opacity(pending ? 1 : 0)
+    .opacity(shown ? 1 : 0)
     .disabled(!pending)
-    .accessibilityHidden(!pending)
+    .accessibilityHidden(!shown)
   }
 }
 
@@ -249,7 +251,7 @@ private struct NetworkControls: View {
         }
         GridRow {
           field(L("Gateway"), $home.form.gateway)
-          SetButton(control: .address, label: L("Change address"), home: home)
+          SetButton(control: .address, label: L("Change address"), alwaysShown: true, home: home)
         }
       }
       RowResult(control: .address, home: home)

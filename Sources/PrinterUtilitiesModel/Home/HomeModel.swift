@@ -300,7 +300,8 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
   }
 
   /// Whether a setting's row holds a change to send: something chosen or typed that differs
-  /// from what the printer is known to hold. Only then is its Set button shown.
+  /// from what the printer is known to hold. Only then is its Set button shown (Change
+  /// address is always shown, and enabled only then).
   public func pending(_ control: HomeControl) -> Bool {
     guard let family, control.changesSetting, offers(control), !awaitsRead(control),
           !setByHardwareSwitches(control), let request = request(control) else { return false }
