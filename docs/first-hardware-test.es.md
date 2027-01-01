@@ -115,18 +115,23 @@ Luego, de uno en uno: corta el papel; abre el cajón de dinero. Anota el resulta
 uno.
 
 Los logos van al final, y solo si los logos guardados en la impresora no te importan o los
-tienes guardados en otro sitio: descargar reemplaza todos los logos guardados. Descarga uno,
-imprímelo, bórralo y anota cada resultado. No apagues la impresora ni cierres la app
-mientras se envía un logo.
+tienes guardados en otro sitio: descargar reemplaza todos los logos guardados. Conecta la
+impresora por una sola interfaz (desconecta el cable de red mientras pruebas por USB, y al
+revés) y detén antes el monitor de estado, el envío temporizado, AutoSend y Net Monitor.
+Descarga un logo, imprímelo, bórralo y anota cada resultado. No apagues la impresora ni
+cierres la app mientras se envía un logo.
 
-Si aun así se corta la transferencia de un logo (cable desconectado, impresora apagada), la
-app dice cuántos bytes llegaron, o que no puede saberlo, y la barra muestra **Apaga y
-enciende** *impresora* con **Reiniciada**. Hasta que pulses **Reiniciada**, no se envía nada
-a esa impresora desde ninguna herramienta, tampoco desde la consola; las demás impresoras no
-se ven afectadas. Apaga y enciende la impresora, pulsa **Reiniciada** y vuelve a iniciar lo
-que estuviera en cola o repitiéndose (AutoSend, un envío temporizado, el monitor): nada de
-eso se reanuda solo. Anota si la impresora imprimió basura o guardó un logo roto antes del
-reinicio.
+Si aun así se corta la transferencia de un logo (cable desconectado, impresora apagada),
+apaga y enciende la impresora antes de nada, muestre lo que muestre la barra. La app dice
+cuántos bytes llegaron, o que no puede saberlo, y la barra muestra **Apaga y enciende**
+*impresora* con **Reiniciada** (varias impresoras se agrupan en una lista, cada una con su
+**Reiniciada**). Hasta que pulses **Reiniciada**, la app no envía nada a ninguna impresora,
+desde ninguna herramienta, y los monitores se detienen: no puede saber si una impresora USB y
+una dirección de red son la misma máquina. Esto se mantiene aunque cierres la app y la
+vuelvas a abrir. Pulsa **Reiniciada** solo después de apagarla y encenderla, y vuelve a
+iniciar lo que estuviera en cola o repitiéndose (AutoSend, un envío temporizado, el monitor):
+nada de eso se reanuda solo. Anota si la impresora imprimió basura o guardó un logo roto
+antes del reinicio.
 
 ## 8. Ajustes que pueden dejarte sin conexión
 

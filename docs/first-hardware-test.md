@@ -108,17 +108,22 @@ Write down: the three values read.
 Then, one at a time: cut the paper; open the cash drawer. Write down the result of each.
 
 Logos come last, and only if the logos stored in the printer are expendable or you have
-them saved elsewhere: downloading replaces every stored logo. Download one, print it, erase
-it, and write down each result. Do not switch the printer off or close the app while a logo
-is being sent.
+them saved elsewhere: downloading replaces every stored logo. Connect the printer through one
+interface only (unplug the network cable while you test over USB, and the other way round)
+and stop the status monitor, timed send, AutoSend and Net Monitor first. Download one logo,
+print it, erase it, and write down each result. Do not switch the printer off or close the
+app while a logo is being sent.
 
-If a logo transfer is cut anyway (cable pulled, printer switched off), the app says how many
-bytes arrived, or that it cannot tell, and the bar shows **Switch** *printer* **off and on**
-with **Restarted**. Until you click **Restarted**, nothing is sent to that printer from any
-tool, the console included; other printers are not affected. Switch the printer off and on,
-click **Restarted**, then start again whatever was queued or repeating (AutoSend, a timed
-send, the monitor): none of it resumes by itself. Write down whether the printer printed
-garbage or kept a broken logo before the restart.
+If a logo transfer is cut anyway (cable pulled, printer switched off), switch the printer off
+and on before anything else, whatever the bar shows. The app says how many bytes arrived, or
+that it cannot tell, and the bar shows **Switch** *printer* **off and on** with **Restarted**
+(several printers fold into one list, each with its own **Restarted**). Until you click
+**Restarted**, the app sends nothing to any printer, from any tool, and the monitors stop: it
+cannot tell whether a USB printer and a network address are the same machine. This holds
+after quitting and opening the app again. Click **Restarted** only after the power cycle,
+then start again whatever was queued or repeating (AutoSend, a timed send, the monitor):
+none of it resumes by itself. Write down whether the printer printed garbage or kept a
+broken logo before the restart.
 
 ## 8. Settings that can cut you off
 
