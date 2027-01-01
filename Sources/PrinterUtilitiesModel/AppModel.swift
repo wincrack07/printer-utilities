@@ -271,6 +271,8 @@ public struct AppEnvironment {
   public func windowOpened() {
     guard quitting == nil else { return }
     enqueueLifecycle {
+      // The quit may have begun while this step waited in the queue.
+      guard $0.quitting == nil, !$0.dispatch.terminated else { return }
       $0.gate.reopen()
       $0.dispatch.reopen()
       $0.startMonitoring()
@@ -628,6 +630,8 @@ public struct AppEnvironment {
   /// reopens (``windowOpened()`` does nothing), and a second call waits for the first.
   public func prepareToQuit() async {
     if let quitting { return await quitting.value }
+    // Latched first: a window-open step already queued finds it and does nothing.
+    dispatch.terminate()
     windowClosed()
     let task = Task { @MainActor [weak self] in
       guard let self else { return }

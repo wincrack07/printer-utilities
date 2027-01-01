@@ -350,8 +350,10 @@ public struct DriverSpooler: Sendable {
   /// The window session: closing the window starts a new one, which refuses everything
   /// accepted before.
   public private(set) var session: UInt64 = 0
-  /// True while the window closes.
+  /// True while the window closes, and for good once the app quits.
   public private(set) var closing = false
+  /// Set once the app quits (``terminate()``) and never cleared.
+  public private(set) var terminated = false
   private var nextID: UInt64 = 0
   /// The one console write allowed next: the transport it may go to and its bytes.
   private var consolePermit: (transport: UInt64, data: Data)?
@@ -582,7 +584,7 @@ public struct DriverSpooler: Sendable {
   func admit(_ operation: PrinterOperation) async throws {
     try Task.checkCancellation()
     guard operation.dispatcher == identity else { throw OperationRefused.destinationChanged }
-    guard !closing, operation.session == session else { throw OperationRefused.windowClosed }
+    guard !closing, !terminated, operation.session == session else { throw OperationRefused.windowClosed }
     try checkQuarantine(operation)
     for (slot, address) in operation.accepted {
       let live: PrinterAddress?
@@ -1067,8 +1069,18 @@ public struct DriverSpooler: Sendable {
     session += 1
   }
 
-  /// The window opened again.
-  func reopen() { closing = false }
+  /// The window opened again. Never after ``terminate()``.
+  func reopen() {
+    guard !terminated else { return }
+    closing = false
+  }
+
+  /// The app quits: closed for good. Nothing is accepted or admitted from now on, whatever
+  /// reopens later.
+  func terminate() {
+    terminated = true
+    closing = true
+  }
 
   /// Close the POS link's held port, after the sends queued before.
   func closePOSPort() async { await posLink.close() }
