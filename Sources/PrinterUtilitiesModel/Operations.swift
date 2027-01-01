@@ -523,7 +523,10 @@ public struct DriverSpooler: Sendable {
   nonisolated static func groups(changedBy packet: Data) -> Set<SettingsGroup> {
     let p = Data([0x1F, 0x1B, 0x1F]), h = p + Data("SZJBZF".utf8)
     if packet.count == 11, packet.starts(with: p + Data([0xA1])) { return [.dip] }
-    if packet.starts(with: h + Parameter.beep.key) { return [.cutBeep] }
+    // Exactly one cut-beep packet (with or without the enable flag); anything longer may
+    // carry other packets and counts as unclassified.
+    let beep = h + Parameter.beep.key + Data([2])
+    if packet.starts(with: beep), [beep.count + 2, beep.count + 3].contains(packet.count) { return [.cutBeep] }
     if packet == G80.cut || PrinterTest.allCases.contains(where: { $0.packet == packet }) { return [] }
     // IP, gateway and MAC setters (G067, G068, G069).
     if packet.count == 11, packet.starts(with: p + Data([0x91, 0, 0x49, 0x50])) { return [] }

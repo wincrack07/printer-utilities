@@ -239,3 +239,32 @@ final class HomeSafetyTests: XCTestCase {
         XCTAssertEqual(app.home.form, HomeForm())
     }
 }
+
+// MARK: - Review of 4d31e6e
+
+extension HomeSafetyTests {
+    /// N3: a cut-beep packet followed by a DIP packet in one editor transfer may change both
+    /// groups: Home's switches ask for a new read instead of writing the old baud back.
+    func testACombinedEditorPayloadMakesBothReadingsStale() async throws {
+        let w = Wire(), a = await g80Home(w)
+        let beep = try CutBeep(enabled: 1, count: 3, duration: 2).packet()
+        let dip = try DIP(125).packet()
+        a.g80.hex = true
+        a.g80.editor = hex(beep + dip)
+        let op = try XCTUnwrap(a.g80.prepareTransfer())
+        let failure = await a.g80.outcome(of: op)
+        XCTAssertNil(failure)
+        XCTAssertEqual(sent(w).last, hex(beep + dip))
+        XCTAssertNil(a.home.prepare(.beeper(false)), "the DIP reading is stale")
+        XCTAssertEqual(a.home.messages[.beep]?.text, stale)
+    }
+
+    /// N3: only exactly one complete cut-beep packet counts as a cut-beep write.
+    func testOnlyOneWholeCutBeepPacketIsClassified() throws {
+        let beep = try CutBeep(enabled: 1, count: 3, duration: 2).packet()
+        XCTAssertEqual(PrinterDispatch.groups(changedBy: beep), [.cutBeep])
+        XCTAssertEqual(PrinterDispatch.groups(changedBy: try CutBeep(enabled: -1, count: 3, duration: 2).packet()), [.cutBeep])
+        XCTAssertEqual(PrinterDispatch.groups(changedBy: beep + Data([0x0A])), Set(SettingsGroup.allCases))
+        XCTAssertEqual(PrinterDispatch.groups(changedBy: beep + beep), Set(SettingsGroup.allCases))
+    }
+}
