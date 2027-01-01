@@ -66,10 +66,10 @@ public actor Session {
     try await link.exchange(bytes, responseLength: count, timeout: timeout)
   }
 
-  private func write(_ bytes: Data) async throws {
+  private func write(_ bytes: Data, frame: Bool = false) async throws {
     // Allow for serial gallery uploads at the lowest supported line rate.
     let seconds = max(10, bytes.count / 900 + 10)
-    try await link.write(bytes, options: .init(timeout: .seconds(seconds)))
+    try await link.write(bytes, options: .init(timeout: .seconds(seconds), frame: frame))
   }
 
   /// G010–G012 Probe one independently selected interface.
@@ -88,11 +88,16 @@ public actor Session {
     if kind == .serial { try await Task.sleep(for: .seconds(1)) }
   }
 
-  /// G014, G038 Gated single or multi-packet action.
-  public func send(_ packets: [Data], skipUSBProbe: Bool = false) async throws {
+  /// G014, G038 Gated single or multi-packet action. `frame` marks each packet as one
+  /// protocol frame (an NV logo definition): the probe and the check before the write stay
+  /// cancellable, and once its first byte is written the packet is sent to the end.
+  public func send(_ packets: [Data], skipUSBProbe: Bool = false, frame: Bool = false) async throws {
     guard !packets.isEmpty, packets.allSatisfy({ !$0.isEmpty }) else { throw G80Error.invalid }
     try await transaction(probe: !(kind == .usb && skipUSBProbe)) {
-      for data in packets { try await write(data) }
+      for data in packets {
+        try Task.checkCancellation()
+        try await write(data, frame: frame)
+      }
     }
   }
 
@@ -102,11 +107,13 @@ public actor Session {
   }
 
   /// G033 Send one timer tick. Print data has no reply, so Ethernet drops stale
-  /// input instead of waiting for the nine bytes the vendor reader requested.
-  public func timedSend(_ bytes: Data) async throws {
+  /// input instead of waiting for the nine bytes the vendor reader requested. `check` runs
+  /// immediately before the write, after the port is open; throwing stops the tick unsent.
+  public func timedSend(_ bytes: Data, check: @Sendable () async throws -> Void = {}) async throws {
     guard !bytes.isEmpty else { throw G80Error.invalid }
     try await transaction(probe: false, keep: true) {
       if kind == .ethernet { try await link.discardInput() }
+      try await check()
       try await write(bytes)
     }
   }

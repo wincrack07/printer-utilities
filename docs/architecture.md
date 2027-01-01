@@ -140,8 +140,9 @@ only from the live selection or an explicit typed destination:
   long-lived operation to stop (AutoSend, G80's timers and action, Net Monitor, Ping), all
   synchronously and before anything is awaited. Every operation accepted before, wherever
   it waits (the gate, the POS FIFO, a pause between steps, a timer, a port being opened, the
-  console), is refused at its next check. Then `AppModel.shutdown()` awaits AutoSend, G80,
-  Net Monitor and the console, closes the POS link's idle port, and only then stops USB
+  console), is refused at its next check. Then `AppModel.shutdown()` awaits AutoSend, G80
+  (including a firmware update or a frame that started), Net Monitor and the console, then
+  every frame still being written, closes the POS link's idle port, and only then stops USB
   discovery. The window's open and close run as one serial sequence.
 - **Nothing changes the destination under work.** `AppModel.targetLocked` still refuses bar
   changes, imports and Port Settings while work holds or waits for the gate; the check
@@ -154,22 +155,29 @@ before it, so closing the window or a change of printer stops work between steps
 never stops halfway.
 
 Some sequences are one protocol frame: the printer expects the rest once the first part
-arrives, and a stop in the middle leaves it waiting for data or storing a broken image. A
-frame is checked once, before its first step; once started it is sent to the end, its
-pauses are not cancelled, and closing the window waits for it.
+arrives, and a stop in the middle leaves it waiting for data (it may read the next commands
+as image data) or storing a broken image. A frame is checked before its first step, and the
+probe and the wait before it stay cancellable. Once its first byte may have left, the rest
+runs in a task of its own that cancellation does not reach: every byte, its pauses and, over
+the network, the connection each later step opens. Cancel, closing the window and quitting
+wait for it; G80's footer says “Finishing the transfer…” and hides Cancel
+(`PrinterDispatch.framesRunning`, `framesEnded()`). A transport error or the write deadline
+still stops it, and the message gives the bytes sent of the total and asks to switch the
+printer off and on (`FrameInterrupted`).
 
 | Sequence | Kind |
 | --- | --- |
-| POS logo download `FS q` (`1C 71 n` header, then each image) | one frame (`POSStep.continues`, `POSTestCore/Logos.swift`) |
-| G80 firmware transfer (`Updater` over HID) | one frame: admitted once in `firmwareTransport`, then runs to the end |
+| POS NV logo `FS q` (one logo, or `1C 71 n` and each image), `GS 8 L` definition, and the NV erasures (`FS q` blank logo, `GS ( L` clear one and clear all) | one frame (`POSStep.frame`, `POSStep.continues`, `POSTestCore/Logos.swift`; run by `POSLink.send`) |
+| G80 logo download (`G80.logos`, one write) | one frame (`Session.send(_:frame:)`, `WriteOptions.frame`; `AdmittedTransport` runs it in its own task after the check) |
+| G80 firmware transfer (`Updater` over HID) | one frame: admitted once in `firmwareTransport`; Cancel only before the first HID write (`flashCancellable`), then nothing cancels it; closing the window and quitting are refused, and `AppModel.shutdown()` waits for it |
 | POS print copies, QR (four commands), `FS p` / `GS L` print + feed + cut, sample + cut, the two sensitivity settings, Home's sample job | independent steps |
 | G80 setters, cuts, the three factory-default stages, interface-test probes, Home's address (two setters) | independent packets |
-| G80 timed send ticks, monitor polls, AutoSend sends, Net Monitor polls | independent: each is checked before it is sent |
+| G80 timed send ticks, monitor polls, AutoSend sends, Net Monitor polls | independent: each is checked before it is sent; a timed send also right before its write |
 
 A stop after some steps went is reported as partial, with the count: “2 of 5 steps sent,
-then it stopped.” (`PartialSend`). It is never reported as success or as “Nothing was
-sent.” A repeating operation that stops (AutoSend, timed send) says how many sends
-completed.
+then it stopped.” (`PartialSend`), also when the window closed. It is never reported as
+success or as “Nothing was sent.” A repeating operation that stops (AutoSend, timed send,
+also by its Stop button) says how many sends completed.
 
 ## Credentials in the traffic log
 
@@ -196,8 +204,8 @@ what guards it. File references are to `Sources/` unless they start with `Apps/`
 
 | Writer | Sends | Printer payload | Guard |
 | --- | --- | --- | --- |
-| `PrinterDispatch.transport(for:at:)` (`PrinterUtilitiesModel/Operations.swift:458`) | G80 actions, probes, timers | yes | `AdmittedTransport` (`:684`) runs `admit` on every open, write and exchange |
-| `PrinterDispatch.sendPOS(_:)` (`:529`) → `POSLink.send(_:to:)` (`POSTestCore/POSLink.swift:182`) | every POS command, Set New IP, New ID, Test Print, AutoSend, Home's POS jobs | yes | `admit` before each step and again after the port is opened, except inside a frame |
+| `PrinterDispatch.transport(for:at:)` (`PrinterUtilitiesModel/Operations.swift`) | G80 actions, probes, timers | yes | `AdmittedTransport` runs `admit` on every open, write and exchange; a frame write then runs to the end in its own task |
+| `PrinterDispatch.sendPOS(_:)` → `POSLink.send(_:to:)` (`POSTestCore/POSLink.swift`) | every POS command, Set New IP, New ID, Test Print, AutoSend, Home's POS jobs | yes | `admit` before each step and again after the port is opened, except inside a frame |
 | `PrinterDispatch.firmwareTransport(_:)` (`:565`) | firmware image over HID | yes | `admit` once before the `HIDTransport` is made; the transfer is one frame |
 | `PrinterDispatch.connectConsole(_:on:)` (`:578`) | nothing until a write | no | `admit`, then an admitted transport bound to the connection |
 | `PrinterDispatch.writeConsole(_:on:)` (`:590`) | console bytes | yes | `admit`, then the permit for exactly those bytes on that connection |

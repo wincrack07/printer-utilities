@@ -52,6 +52,25 @@ public enum TransportError: Error, Equatable, Sendable {
     case writeOnly(String)
 }
 
+/// A frame (``WriteOptions/frame``) stopped after part of it reached the device: `sent` of
+/// `total` bytes were written, then `reason` stopped the rest. The device may be waiting for
+/// the missing bytes and read what follows as part of the frame.
+public struct FrameInterrupted: Error, Sendable {
+    /// Bytes of the frame written.
+    public let sent: Int
+    /// Bytes in the frame.
+    public let total: Int
+    /// Why it stopped: a transport error or the deadline, never cancellation.
+    public let reason: any Error
+
+    /// A frame that stopped after `sent` of `total` bytes.
+    public init(sent: Int, total: Int, reason: any Error) {
+        self.sent = sent
+        self.total = total
+        self.reason = reason
+    }
+}
+
 extension TransportError: LocalizedError {
     /// Localized English or Spanish message suitable for a dialog.
     public var errorDescription: String? {

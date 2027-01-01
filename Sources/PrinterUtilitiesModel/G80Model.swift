@@ -266,6 +266,7 @@ extension Parameters {
         flashing = false
         flashCancellable = false
         action = nil
+        endFinishing()
       }
       do { try await work() } catch { self.problem(error) }
       await self.review()
@@ -282,8 +283,25 @@ extension Parameters {
   }
 
   /// Cancel the running action. A firmware update can be cancelled only before its first
-  /// HID write.
-  public func cancel() { if !flashing || flashCancellable { action?.cancel() } }
+  /// HID write. An NV definition that started is finished first, and the footer says so.
+  public func cancel() {
+    guard !flashing || flashCancellable, let action else { return }
+    action.cancel()
+    if dispatch.framesRunning > 0 {
+      finishing = true
+      notice = L("Finishing the transfer…")
+    }
+  }
+
+  /// Cancel was clicked while a frame was being written: the action ends when it is.
+  @Published public private(set) var finishing = false
+
+  /// The Finishing notice goes when the action ended.
+  private func endFinishing() {
+    guard finishing else { return }
+    finishing = false
+    if notice == L("Finishing the transfer…") { notice = nil }
+  }
 
   // MARK: Accepting work
 
@@ -348,6 +366,7 @@ extension Parameters {
       defer {
         busy = false
         action = nil
+        endFinishing()
       }
       var failure: Error?
       do {
@@ -447,7 +466,8 @@ extension Parameters {
       fieldsRead = FieldsRead(key: key, values: result.form, fields: Set(fields), rejected: Set(result.rejected))
     case .downloadLogos(let images):
       let bytes = try await Task.detached { try G80.logos(images) }.value
-      try await printer.send([bytes])
+      // One NV definition: the probe and the last check stay cancellable, the bytes do not.
+      try await printer.send([bytes], frame: true)
       alert = L("Wait for the red light before using the printer.")
     case .cuts(let count):
       try await printer.cuts(count)
@@ -552,6 +572,8 @@ extension Parameters {
 
   private func explanation(_ error: Error) -> String {
     switch error {
+    case let frame as FrameInterrupted:
+      return POSAppModel.frameMessage(frame, reason: explanation(frame.reason))
     case let partial as PartialSend:
       return String(format: L("%lld of %lld steps sent, then it stopped. %@"), Int64(partial.sent), Int64(partial.total),
                     partial.reason is OperationRefused ? POSAppModel.reason(partial.reason) : explanation(partial.reason))
@@ -1006,14 +1028,15 @@ extension Parameters {
   }
 
   /// Cancel the running action (unless flashing) and both timers, and wait until they ended
-  /// and closed their links.
+  /// and closed their links. A firmware update past its first HID write and an NV definition
+  /// that started run to the end, and this waits for them.
   public func stopAll() async {
     let timer = self.timer
     let action = self.action
     stopTimers()
     cancel()
     await timer?.value
-    if !flashing { await action?.value }
+    await action?.value
   }
 
   // MARK: Administrator timeout (G025)

@@ -6,18 +6,27 @@ import UtilitiesCore
 import PrinterUtilitiesModel
 
 /// Refuses to quit while firmware is being flashed. An interrupted transfer
-/// leaves the printer in its bootloader.
+/// leaves the printer in its bootloader. Quitting during an NV definition waits until the
+/// printer has all of it.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
   let app = AppModel(
     settingsURL: Launch.settingsFile ?? POSSettings.defaultURL, tool: Launch.tool,
     launchSheet: Launch.posSheet.flatMap { POSSheet.byName[$0] }, tab: Launch.tab)
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard app.g80.flashing else { return .terminateNow }
-    let alert = NSAlert()
-    alert.messageText = L("Wait until the firmware update finishes before quitting.")
-    alert.runModal()
-    return .terminateCancel
+    guard !app.g80.flashing else {
+      let alert = NSAlert()
+      alert.messageText = L("Wait until the firmware update finishes before quitting.")
+      alert.runModal()
+      return .terminateCancel
+    }
+    guard app.dispatch.framesRunning > 0 else { return .terminateNow }
+    let dispatch = app.dispatch
+    Task { @MainActor in
+      await dispatch.framesEnded()
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
   }
 }
 

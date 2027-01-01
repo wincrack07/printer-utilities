@@ -612,6 +612,8 @@ public struct AppEnvironment {
     await disconnectConsole()
     // Work admitted before the close finishes (or is refused as stale) before the port closes.
     await gate.drained()
+    // An NV definition that started is written to the end.
+    await dispatch.framesEnded()
     await dispatch.closePOSPort()
     let monitor = monitorTask
     monitorTask = nil

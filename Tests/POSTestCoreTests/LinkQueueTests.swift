@@ -215,3 +215,98 @@ final class LinkQueueTests: XCTestCase {
         await link.close()
     }
 }
+
+/// NV definitions are frames: once their first byte is written, the caller's cancellation
+/// does not cut them, over a held port or a connection per write; a transport failure in the
+/// middle says how many of the frame's bytes arrived.
+final class NVFrameTests: XCTestCase {
+    private let images = [MonoBitmap(width: 64, height: 64), MonoBitmap(width: 64, height: 64)]
+
+    private func hold(until mock: MockTransport) async throws {
+        let end = ContinuousClock.now + .seconds(3)
+        while !mock.holding {
+            guard ContinuousClock.now < end else { return XCTFail("timed out") }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    func testCancellingAMultiLogoDefinitionOverUSBFinishesIt() async throws {
+        let steps = try POSLogo.fsqMultiDownload(images)
+        let mock = MockTransport(maxWrite: 1, holdAfter: steps[0].data.count + 50)
+        let link = POSLink(factory: { _ in mock })
+        let send = Task { try await link.send(steps, to: .usb(locationID: nil, interfaceNumber: nil)) }
+        try await hold(until: mock)
+        send.cancel()
+        mock.releaseHold()
+        let bytes = try await send.value
+        XCTAssertEqual(mock.written, steps.map(\.data).reduce(Data(), +))
+        XCTAssertEqual(bytes, mock.bytesWritten)
+    }
+
+    /// Over the network each image goes on its own connection; the later connections open
+    /// after the caller was cancelled.
+    func testCancellingAMultiLogoDefinitionOverTheNetworkFinishesIt() async throws {
+        let steps = try POSLogo.fsqMultiDownload(images)
+        let wire = MockTransport(maxWrite: 1, holdAfter: steps[0].data.count + 50)
+        let opened = Collector<Int>()
+        let link = POSLink(factory: { _ in
+            opened.append(1)
+            return wire
+        })
+        let send = Task { try await link.send(steps, to: .net(host: "127.0.0.1", port: 9100, connectTimeout: .seconds(1))) }
+        try await hold(until: wire)
+        send.cancel()
+        wire.releaseHold()
+        _ = try await send.value
+        XCTAssertEqual(wire.written, steps.map(\.data).reduce(Data(), +))
+        XCTAssertEqual(opened.items.count, 3, "one connection per write")
+    }
+
+    func testCancellingASingleDefinitionFinishesIt() async throws {
+        let step = POSStep.nv(try POSLogo.gs8LDownload(images[0], kc1: 32, kc2: 32))
+        let mock = MockTransport(maxWrite: 1, holdAfter: 40)
+        let link = POSLink(factory: { _ in mock })
+        let send = Task { try await link.send([step], to: .usb(locationID: nil, interfaceNumber: nil)) }
+        try await hold(until: mock)
+        send.cancel()
+        mock.releaseHold()
+        _ = try await send.value
+        XCTAssertEqual(mock.written, step.data)
+    }
+
+    /// The last check before a frame stays effective: refused there, nothing is written.
+    func testARefusalBeforeTheFrameSendsNothing() async throws {
+        let steps = try POSLogo.fsqMultiDownload(images)
+        let mock = MockTransport()
+        let link = POSLink(factory: { _ in mock })
+        struct Refused: Error {}
+        do {
+            try await link.send(steps, to: POSRequest(target: .usb(locationID: nil, interfaceNumber: nil)) { throw Refused() })
+            XCTFail()
+        } catch is Refused {}
+        XCTAssertTrue(mock.written.isEmpty)
+    }
+
+    func testAFailureInsideAFrameCountsItsBytes() async throws {
+        let steps = try POSLogo.fsqMultiDownload(images)
+        let total = steps.reduce(0) { $0 + $1.data.count }
+        let cut = steps[0].data.count + steps[1].data.count + 30
+        let mock = MockTransport(maxWrite: 8, failAfter: cut)
+        let link = POSLink(factory: { _ in mock })
+        do {
+            try await link.send(steps, to: .usb(locationID: nil, interfaceNumber: nil))
+            XCTFail()
+        } catch let error as FrameInterrupted {
+            XCTAssertEqual(error.sent, cut)
+            XCTAssertEqual(error.total, total)
+            XCTAssertEqual(error.reason as? TransportError, .disconnected)
+        }
+    }
+
+    func testNVDefinitionsAndErasuresAreFrames() throws {
+        XCTAssertTrue(try POSLogo.fsqDownload(images[0]).allSatisfy(\.frame))
+        XCTAssertTrue(try POSLogo.fsqMultiDownload(images).allSatisfy(\.frame))
+        XCTAssertTrue(POSStep.nv(POSLogo.fsqClear).frame)
+        XCTAssertFalse(POSStep(Data([0x0A])).frame)
+    }
+}

@@ -3924,6 +3924,22 @@
         }
       }
     },
+    "Finishing the transfer…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finishing the transfer…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminando la transferencia…"
+          }
+        }
+      }
+    },
     "Firmware Upgrade" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9780,6 +9796,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "La impresora elegida cambió o se cerró la ventana."
+          }
+        }
+      }
+    },
+    "The transfer stopped after %lld of %lld bytes. The printer may be waiting for the rest: switch it off and on before using it. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The transfer stopped after %1$lld of %2$lld bytes. The printer may be waiting for the rest: switch it off and on before using it. %3$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La transferencia se detuvo después de %1$lld de %2$lld bytes. La impresora puede estar esperando el resto: apáguela y enciéndala antes de usarla. %3$@"
           }
         }
       }

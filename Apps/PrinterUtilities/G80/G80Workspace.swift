@@ -75,7 +75,7 @@ struct G80Workspace: View {
       Spacer()
       if m.busy {
         ProgressView().controlSize(.small)
-        if !m.flashing || m.flashCancellable { Button(L("Cancel")) { m.cancel() } }
+        if (!m.flashing || m.flashCancellable) && !m.finishing { Button(L("Cancel")) { m.cancel() } }
       }
     }
   }

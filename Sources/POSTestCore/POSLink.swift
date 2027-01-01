@@ -32,12 +32,17 @@ package struct POSRequest: Sendable {
     /// Set for a request whose bytes hold a credential: the payload stays out of the traffic
     /// log, which gets this note (with the byte count) instead.
     package let redaction: (@Sendable (Int) -> String)?
+    /// Told when a frame starts (true) and when it ended (false), so a window close or quit
+    /// can wait for it.
+    package let frame: (@Sendable (Bool) async -> Void)?
 
     /// A request for `target`, sent only while `admit` returns.
     package init(target: POSTarget, redaction: (@Sendable (Int) -> String)? = nil,
+                 frame: (@Sendable (Bool) async -> Void)? = nil,
                  admit: @escaping @Sendable () async throws -> Void) {
         self.target = target
         self.redaction = redaction
+        self.frame = frame
         self.admit = admit
     }
 }
@@ -174,10 +179,12 @@ public actor POSLink {
     /// Send steps to the request's destination, in order and honouring each pause, once
     /// earlier calls finish. The request's ``POSRequest/admit`` runs when its turn comes,
     /// before every step that starts a frame and again after the port is acquired, right
-    /// before the write. A step marked ``POSStep/continues`` and the steps after it up to the
-    /// end of the frame are written without stopping once the frame started. Returns the
-    /// number of bytes written; throws ``POSPartialSend`` when it stopped after a step was
-    /// written.
+    /// before the write. A frame (a step marked ``POSStep/frame``, with the steps it
+    /// ``POSStep/continues``) that passed those checks is sent to the end, with its pauses and
+    /// the connections it opens, even if the caller is cancelled; a transport error or the
+    /// deadline in the middle throws ``FrameInterrupted`` with the frame's bytes written.
+    /// Returns the number of bytes written; throws ``POSPartialSend`` when it stopped after a
+    /// step was written.
     @discardableResult
     package func send(_ steps: [POSStep], to request: POSRequest,
                      options: WriteOptions = WriteOptions(timeout: .seconds(30))) async throws -> Int {
@@ -188,52 +195,46 @@ public actor POSLink {
             release()
         }
         let target = request.target
-        let logged = request.redaction == nil
         var total = 0
         var written = 0
-        var inFrame = false
         do {
-            for step in steps {
-                if !inFrame {
-                    try Task.checkCancellation()
-                    try await request.admit()
-                }
-                let link = try await transport(for: target, logged: logged)
+            var index = 0
+            while index < steps.count {
+                // One frame: this step and every step it continues.
+                var end = index
+                while steps[end].continues, end + 1 < steps.count { end += 1 }
+                let group = Array(steps[index...end])
+                let frame = group.count > 1 || steps[index].frame
+                try Task.checkCancellation()
+                try await request.admit()
+                let link = try await transport(for: target, logged: request.redaction == nil)
                 // The open (or the wait for the port) may have taken time: check again.
-                if !inFrame {
-                    do { try await request.admit() } catch {
-                        if target.connectsPerWrite { await link.close() }
-                        throw error
-                    }
-                }
                 do {
-                    try await link.write(step.data, options: options)
+                    try await request.admit()
+                    try Task.checkCancellation()
                 } catch {
-                    await link.close()
-                    if !target.connectsPerWrite {
-                        open = nil
-                        openTarget = nil
-                    }
+                    if target.connectsPerWrite { await link.close() }
                     throw error
                 }
-                if let redaction = request.redaction {
-                    log?.record(.sent, Data(), note: redaction(step.data.count))
-                    if !target.connectsPerWrite, let log { await link.setTrafficLog(log) }
+                if frame {
+                    // Past the last check: the printer must get the whole frame, so the caller's
+                    // cancellation does not reach it.
+                    await request.frame?(true)
+                    let result = await Task { () -> Result<Int, any Error> in
+                        do { return .success(try await self.write(group, first: link, request: request, options: options)) } catch {
+                            return .failure(error)
+                        }
+                    }.value
+                    await request.frame?(false)
+                    let sent = try result.get()
+                    total += sent
+                    written += group.count
+                } else {
+                    total += try await write(group[0], on: link, request: request, options: options)
+                    written += 1
+                    if group[0].pause > .zero { try await Task.sleep(for: group[0].pause) }
                 }
-                if target.connectsPerWrite { await link.close() }
-                total += step.data.count
-                written += 1
-                inFrame = step.continues
-                if step.pause > .zero {
-                    if inFrame {
-                        // Inside a frame the printer waits for the rest: the pause is kept
-                        // even when the caller is cancelled.
-                        let pause = step.pause
-                        await Task.detached { try? await Task.sleep(for: pause) }.value
-                    } else {
-                        try await Task.sleep(for: step.pause)
-                    }
-                }
+                index = end + 1
             }
         } catch {
             // Cancelled in the pause after the last step: everything was written.
@@ -243,6 +244,53 @@ public actor POSLink {
             throw reason
         }
         return total
+    }
+
+    /// One step's write on `link`, logged or redacted as the request asks. Closes a NET
+    /// connection after the write, and a failed port.
+    private func write(_ step: POSStep, on link: any PrinterTransport, request: POSRequest,
+                       options: WriteOptions) async throws -> Int {
+        let target = request.target
+        do {
+            try await link.write(step.data, options: options)
+        } catch {
+            await link.close()
+            if !target.connectsPerWrite {
+                open = nil
+                openTarget = nil
+            }
+            throw error
+        }
+        if let redaction = request.redaction {
+            log?.record(.sent, Data(), note: redaction(step.data.count))
+            if !target.connectsPerWrite, let log { await link.setTrafficLog(log) }
+        }
+        if target.connectsPerWrite { await link.close() }
+        return step.data.count
+    }
+
+    /// The steps of one frame, from its first write to the end, with every pause. Runs in a
+    /// task of its own, so nothing cancels it; a failure after the first byte throws
+    /// ``FrameInterrupted`` with the frame's bytes written.
+    private func write(_ group: [POSStep], first: any PrinterTransport, request: POSRequest,
+                       options: WriteOptions) async throws -> Int {
+        let frameBytes = group.reduce(0) { $0 + $1.data.count }
+        var options = options
+        options.frame = true
+        var sent = 0
+        for (offset, step) in group.enumerated() {
+            do {
+                let link = offset == 0 ? first : try await transport(for: request.target, logged: request.redaction == nil)
+                sent += try await write(step, on: link, request: request, options: options)
+            } catch let error as FrameInterrupted {
+                throw FrameInterrupted(sent: sent + error.sent, total: frameBytes, reason: error.reason)
+            } catch {
+                if sent == 0 { throw error }
+                throw FrameInterrupted(sent: sent, total: frameBytes, reason: error)
+            }
+            if step.pause > .zero { try? await Task.sleep(for: step.pause) }
+        }
+        return sent
     }
 
     private func scheduleIdleClose() {

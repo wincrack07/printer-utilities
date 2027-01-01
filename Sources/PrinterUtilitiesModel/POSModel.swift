@@ -252,8 +252,16 @@ public enum POSSheet: Identifiable, Hashable {
         log.append(error is GateBusyError ? .info : .error, Data(), note: text)
     }
 
+    /// A frame cut by a transport error or its deadline: the exact bytes, and that the printer
+    /// may wait for the rest.
+    public nonisolated static func frameMessage(_ frame: FrameInterrupted, reason: String) -> String {
+        String(format: L("The transfer stopped after %lld of %lld bytes. The printer may be waiting for the rest: switch it off and on before using it. %@"),
+               Int64(frame.sent), Int64(frame.total), reason)
+    }
+
     public nonisolated static func message(for error: Error) -> String {
         if let error = error as? GateBusyError { return MainActor.assumeIsolated { GateText.refusal(error) } }
+        if let frame = error as? FrameInterrupted { return frameMessage(frame, reason: message(for: frame.reason)) }
         if let partial = error as? PartialSend {
             return String(format: L("%lld of %lld steps sent, then it stopped. %@"), Int64(partial.sent), Int64(partial.total),
                           reason(partial.reason))

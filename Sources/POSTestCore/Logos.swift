@@ -10,12 +10,23 @@ public struct POSStep: Equatable, Sendable {
     /// The next step completes the command this one starts (one protocol frame): once this
     /// step is written, the link writes the next one too, without stopping between them.
     public var continues: Bool
+    /// This step starts or is a protocol frame the printer must receive whole, such as an NV
+    /// definition or erasure: once its first byte is written, it and the steps it continues
+    /// are sent to the end, with their pauses, even if the caller is cancelled. Implied by
+    /// ``continues``.
+    public var frame: Bool
 
     /// A write and its trailing pause.
-    public init(_ data: Data, pause: Duration = .zero, continues: Bool = false) {
+    public init(_ data: Data, pause: Duration = .zero, continues: Bool = false, frame: Bool = false) {
         self.data = data
         self.pause = pause
         self.continues = continues
+        self.frame = frame || continues
+    }
+
+    /// An NV definition or erasure written as one frame.
+    public static func nv(_ data: Data, pause: Duration = .zero) -> POSStep {
+        POSStep(data, pause: pause, frame: true)
     }
 }
 
@@ -106,7 +117,7 @@ public enum POSLogo {
     public static func fsqDownload(_ image: MonoBitmap) throws -> [POSStep] {
         try ensureNonEmpty(image)
         let data = Data([0x1C, 0x71, 0x01]) + (try sizeAndColumns(image)) + Data([0x00, 0x00, 0x00])
-        return [POSStep(data, pause: .milliseconds(900))]
+        return [.nv(data, pause: .milliseconds(900))]
     }
 
     /// Print (`ctl 1016`): FS p logo 1 in mode `m`, six feeds and the optional cut.
@@ -130,7 +141,8 @@ public enum POSLogo {
         var steps = [POSStep(Data([0x1C, 0x71, UInt8(images.count)]), continues: true)]
         for (index, image) in images.enumerated() {
             try ensureNonEmpty(image)
-            steps.append(POSStep(try sizeAndColumns(image), pause: .milliseconds(200), continues: index < images.count - 1))
+            steps.append(POSStep(try sizeAndColumns(image), pause: .milliseconds(200), continues: index < images.count - 1,
+                                 frame: true))
         }
         return steps
     }

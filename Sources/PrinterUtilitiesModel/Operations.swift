@@ -277,6 +277,10 @@ public struct DriverSpooler: Sendable {
   var posConnectTimeout: @MainActor () -> Duration = { .seconds(1) }
   /// Serial ports present, for G80's refusal of a missing port. Set by ``AppModel``.
   var serialPresent: @MainActor (String) -> Bool = { _ in true }
+  /// Frames (NV definitions) being written now. Once started, a frame is sent to the end:
+  /// Cancel, closing the window and quitting wait for it.
+  public private(set) var framesRunning = 0
+  private var frameWaiters: [CheckedContinuation<Void, Never>] = []
 
   init(gate: PortGate, log: TrafficLog, posFactory: @escaping POSTransportFactory,
        deviceFactory: @escaping DeviceTransportFactory) {
@@ -498,7 +502,9 @@ public struct DriverSpooler: Sendable {
     } else {
       guardWrite = { _ in try await admit() }
     }
-    return TransportRecipe(endpoint: Self.endpoint(target), build: make, admit: admit, guardWrite: guardWrite, token: token)
+    let frame: @Sendable (Bool) async -> Void = { [weak self] began in await self?.noteFrame(began) }
+    return TransportRecipe(endpoint: Self.endpoint(target), build: make, admit: admit, guardWrite: guardWrite, frame: frame,
+                           token: token)
   }
 
   /// The endpoint a destination's transport reports.
@@ -532,7 +538,9 @@ public struct DriverSpooler: Sendable {
     }
     var redaction: (@Sendable (Int) -> String)?
     if operation.sensitive { redaction = { @Sendable count in PrinterDispatch.redactionNote(count) } }
-    let request = POSRequest(target: target, redaction: redaction) { [weak self] in
+    let request = POSRequest(target: target, redaction: redaction, frame: { [weak self] began in
+      await self?.noteFrame(began)
+    }) { [weak self] in
       guard let self else { throw OperationRefused.windowClosed }
       try await self.admit(operation)
     }
@@ -647,6 +655,28 @@ public struct DriverSpooler: Sendable {
     return await LANTools.connectTest(host: host, timeout: timeout, factory: posFactory)
   }
 
+  // MARK: Frames
+
+  /// A frame started (true) or ended (false).
+  func noteFrame(_ began: Bool) {
+    if began {
+      framesRunning += 1
+      return
+    }
+    framesRunning = max(0, framesRunning - 1)
+    guard framesRunning == 0 else { return }
+    let waiters = frameWaiters
+    frameWaiters = []
+    waiters.forEach { $0.resume() }
+  }
+
+  /// Wait until no frame is being written.
+  public func framesEnded() async {
+    while framesRunning > 0 {
+      await withCheckedContinuation { frameWaiters.append($0) }
+    }
+  }
+
   // MARK: Window
 
   /// The window closes: everything accepted so far is refused from now on, wherever it waits.
@@ -671,16 +701,19 @@ private struct TransportRecipe: Sendable {
   let build: @Sendable () -> any PrinterTransport
   let admit: @Sendable () async throws -> Void
   let guardWrite: @Sendable (Data) async throws -> Void
+  let frame: @Sendable (Bool) async -> Void
   let token: UInt64?
 
   func make() -> AdmittedTransport {
-    AdmittedTransport(endpoint: endpoint, make: build, admit: admit, guardWrite: guardWrite, token: token)
+    AdmittedTransport(endpoint: endpoint, make: build, admit: admit, guardWrite: guardWrite, frame: frame, token: token)
   }
 }
 
 /// A transport made for one operation. Every open runs the operation's check first, and every
 /// write or exchange the write check (the operation's check, or the console's permit), so
 /// nothing is opened or written for a stale operation, even between the packets of one action.
+/// A write marked ``WriteOptions/frame`` is checked the same way, then runs in a task of its
+/// own: the caller's cancellation cannot cut it once its first byte may have left.
 actor AdmittedTransport: PrinterTransport {
   nonisolated let endpoint: TransportEndpoint
   /// Identifies a console transport for the console's permits.
@@ -689,6 +722,7 @@ actor AdmittedTransport: PrinterTransport {
   private var inner: (any PrinterTransport)?
   private let admit: @Sendable () async throws -> Void
   private let guardWrite: @Sendable (Data) async throws -> Void
+  private let frame: @Sendable (Bool) async -> Void
   private var opened = false
   private var log: TrafficLog?
   private var logChanged = false
@@ -699,11 +733,12 @@ actor AdmittedTransport: PrinterTransport {
   /// operation.
   init(endpoint: TransportEndpoint, make: @escaping @Sendable () -> any PrinterTransport,
        admit: @escaping @Sendable () async throws -> Void, guardWrite: @escaping @Sendable (Data) async throws -> Void,
-       token: UInt64? = nil) {
+       frame: @escaping @Sendable (Bool) async -> Void = { _ in }, token: UInt64? = nil) {
     self.endpoint = endpoint
     self.make = make
     self.admit = admit
     self.guardWrite = guardWrite
+    self.frame = frame
     self.token = token
   }
 
@@ -744,8 +779,23 @@ actor AdmittedTransport: PrinterTransport {
 
   func write(_ data: Data, options: WriteOptions) async throws {
     try await guardWrite(data)
-    try await forward { try await $0.write(data, options: options) }
+    if options.frame {
+      // The last check passed: from here the printer must get the whole frame.
+      try Task.checkCancellation()
+      await frame(true)
+      let result = await Task { () -> Result<Void, any Error> in
+        do { return .success(try await self.innerWrite(data, options: options)) } catch { return .failure(error) }
+      }.value
+      await frame(false)
+      try result.get()
+    } else {
+      try await innerWrite(data, options: options)
+    }
     completedWrites += 1
+  }
+
+  private func innerWrite(_ data: Data, options: WriteOptions) async throws {
+    try await forward { try await $0.write(data, options: options) }
   }
 
   func read(exactly count: Int, timeout: Duration) async throws -> Data {

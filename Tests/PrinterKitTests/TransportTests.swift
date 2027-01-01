@@ -66,6 +66,63 @@ final class TransportTests: XCTestCase {
         XCTAssertTrue([[1,2,3,4],[3,4,1,2]].contains(fragments.flatMap(Array.init)))
     }
 
+    /// A frame that started is written to the end even when its task is cancelled; an ordinary
+    /// write stops; a task already cancelled starts neither.
+    func testAFrameIsNotCutByCancellation() async throws {
+        let data = Data((0..<4_000).map { UInt8(truncatingIfNeeded: $0) })
+        let framed = MockTransport(maxWrite: 1, holdAfter: 1_000)
+        try await framed.open()
+        let frame = Task { try await framed.write(data, options: .init(frame: true)) }
+        while !framed.holding { try await Task.sleep(for: .milliseconds(2)) }
+        frame.cancel()
+        framed.releaseHold()
+        try await frame.value
+        XCTAssertEqual(framed.written, data)
+
+        let plain = MockTransport(maxWrite: 1, holdAfter: 1_000)
+        try await plain.open()
+        let write = Task { try await plain.write(data) }
+        while !plain.holding { try await Task.sleep(for: .milliseconds(2)) }
+        write.cancel()
+        do { try await write.value; XCTFail() } catch { XCTAssertEqual(error as? TransportError, .cancelled) }
+        XCTAssertEqual(plain.bytesWritten, 1_000)
+
+        let late = MockTransport()
+        try await late.open()
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await late.write(data, options: .init(frame: true))
+        }
+        do { try await cancelled.value; XCTFail() } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        XCTAssertEqual(late.bytesWritten, 0, "nothing of the frame was written")
+    }
+
+    /// A frame that fails after its first byte says how many bytes of how many arrived; the
+    /// deadline still stops it.
+    func testAFrameThatFailsSaysHowManyBytesArrived() async throws {
+        let data = Data(repeating: 0x55, count: 500)
+        let failing = MockTransport(maxWrite: 7, failAfter: 123)
+        try await failing.open()
+        do {
+            try await failing.write(data, options: .init(frame: true))
+            XCTFail()
+        } catch let error as FrameInterrupted {
+            XCTAssertEqual(error.sent, 123)
+            XCTAssertEqual(error.total, 500)
+            XCTAssertEqual(error.reason as? TransportError, .disconnected)
+        }
+        let slow = MockTransport(maxWrite: 1, holdAfter: 10)
+        try await slow.open()
+        do {
+            try await slow.write(data, options: .init(timeout: .milliseconds(100), frame: true))
+            XCTFail()
+        } catch let error as FrameInterrupted {
+            XCTAssertEqual(error.sent, 10)
+            XCTAssertEqual((error.reason as? TransportError)?.isTimeout, true)
+        }
+        slow.releaseHold()
+    }
+
     @MainActor func testTraffic() async throws {
         let log = TrafficLog(capacity: 2)
         let t = MockTransport(replies: [Data([20])])

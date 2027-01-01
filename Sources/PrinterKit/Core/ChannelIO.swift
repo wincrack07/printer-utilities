@@ -56,7 +56,8 @@ let ioSlice: TimeInterval = 0.25
 
 /// The shared write/read algorithms, independent of the physical link.
 enum ChannelIO {
-    /// Writes all of `data`, honoring chunking, delays and the deadline.
+    /// Writes all of `data`, honoring chunking, delays and the deadline. A frame that stops
+    /// after its first byte throws ``FrameInterrupted``.
     static func write(_ data: Data,
                       to channel: ByteChannel,
                       options: WriteOptions,
@@ -68,6 +69,20 @@ enum ChannelIO {
         let chunk = max(1, options.chunkSize ?? total)
         let delay = options.interChunkDelay.timeInterval
         var offset = 0
+        do {
+            try write(data, offset: &offset, chunk: chunk, delay: delay, deadline: deadline, to: channel,
+                      options: options, flag: flag, log: log)
+        } catch {
+            if options.frame, offset > 0 { throw FrameInterrupted(sent: offset, total: total, reason: error) }
+            throw error
+        }
+        channel.didWrite()
+    }
+
+    private static func write(_ data: Data, offset: inout Int, chunk: Int, delay: TimeInterval, deadline: Deadline,
+                              to channel: ByteChannel, options: WriteOptions, flag: CancellationFlag,
+                              log: TrafficLog?) throws {
+        let total = data.count
         try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             while offset < total {
                 let chunkEnd = offset + min(total - offset, chunk)
@@ -101,7 +116,6 @@ enum ChannelIO {
                 }
             }
         }
-        channel.didWrite()
     }
 
     /// Reads exactly `count` bytes or throws a timeout carrying the partial data.
@@ -245,33 +259,50 @@ final class ChannelRunner: @unchecked Sendable {
         lock.lock(); self.channel = channel; lock.unlock()
     }
 
-    /// Runs `body` against the attached channel on the queue.
-    func run<T: Sendable>(_ body: @escaping (ByteChannel, CancellationFlag) throws -> T) async throws -> T {
+    /// Runs `body` against the attached channel on the queue. A `shielded` body is not
+    /// stopped by the task's cancellation once it started (a frame); a task already
+    /// cancelled does not start it.
+    func run<T: Sendable>(shielded: Bool = false,
+                          _ body: @escaping (ByteChannel, CancellationFlag) throws -> T) async throws -> T {
         let flag = CancellationFlag()
         let box = UncheckedBox(body)
+        if shielded {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
+                enqueue(box, flag: flag, cont)
+            }
+        }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
-                queue.async { [self] in
-                    lock.lock(); let ch = channel; lock.unlock()
-                    guard let ch else {
-                        cont.resume(throwing: TransportError.notOpen)
-                        return
-                    }
-                    do {
-                        try flag.check()
-                        let value = try box.value(ch, flag)
-                        if !ch.usable { self.detachAndClose(ch) }
-                        cont.resume(returning: value)
-                    } catch let error as TransportError {
-                        if error == .disconnected || !ch.usable { self.detachAndClose(ch) }
-                        cont.resume(throwing: error)
-                    } catch {
-                        cont.resume(throwing: error)
-                    }
-                }
+                enqueue(box, flag: flag, cont)
             }
         } onCancel: {
             flag.cancel()
+        }
+    }
+
+    private func enqueue<T: Sendable>(_ box: UncheckedBox<(ByteChannel, CancellationFlag) throws -> T>,
+                                      flag: CancellationFlag, _ cont: CheckedContinuation<T, Error>) {
+        queue.async { [self] in
+            lock.lock(); let ch = channel; lock.unlock()
+            guard let ch else {
+                cont.resume(throwing: TransportError.notOpen)
+                return
+            }
+            do {
+                try flag.check()
+                let value = try box.value(ch, flag)
+                if !ch.usable { self.detachAndClose(ch) }
+                cont.resume(returning: value)
+            } catch let error as TransportError {
+                if error == .disconnected || !ch.usable { self.detachAndClose(ch) }
+                cont.resume(throwing: error)
+            } catch let error as FrameInterrupted {
+                if error.reason as? TransportError == .disconnected || !ch.usable { self.detachAndClose(ch) }
+                cont.resume(throwing: error)
+            } catch {
+                cont.resume(throwing: error)
+            }
         }
     }
 
@@ -315,10 +346,11 @@ extension ChannelBackedTransport {
         await runner.close()
     }
 
-    /// Write all chunks atomically with respect to other calls.
+    /// Write all chunks atomically with respect to other calls. A frame is not stopped by
+    /// the task's cancellation once it started.
     public func write(_ data: Data, options: WriteOptions) async throws {
         let log = self.log
-        try await runner.run { ch, flag in
+        try await runner.run(shielded: options.frame) { ch, flag in
             try ChannelIO.write(data, to: ch, options: options, flag: flag, log: log)
         }
     }

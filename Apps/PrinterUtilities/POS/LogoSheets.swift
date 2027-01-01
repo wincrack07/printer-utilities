@@ -90,7 +90,7 @@ struct NVLogoSheet: View {
                 }
                 Button("Print") { model.submit(model.prepare(POSLogo.fspPrint(scale: scale, cut: cut))) }
                 POSConfirm(L("Clear"), question: L("Replace NV logo 1 with a blank logo?")) {
-                    model.prepare(POSLogo.fsqClear, success: L("Clear success!"))
+                    model.prepare([.nv(POSLogo.fsqClear)], success: L("Clear success!"))
                 }
                 Spacer()
                 Button("Multiple Logos…") { multi = true }
@@ -132,7 +132,7 @@ struct NVLogo2Sheet: View {
                     }
                     let standardLength = model.settings.gs8LStandardLength
                     return model.prepareGraphic(kc1: kc1, kc2: kc2, success: L("Download successful")) { kc1, kc2 in
-                        [POSStep(try POSLogo.gs8LDownload(bitmap.bitmap, kc1: kc1, kc2: kc2, standardLength: standardLength))]
+                        [.nv(try POSLogo.gs8LDownload(bitmap.bitmap, kc1: kc1, kc2: kc2, standardLength: standardLength))]
                     }
                 }
                 Button("Print") {
@@ -142,11 +142,11 @@ struct NVLogo2Sheet: View {
                 }
                 POSConfirm(L("Clear"), question: L("Delete the NV graphic stored under kc1/kc2?")) {
                     model.prepareGraphic(kc1: kc1, kc2: kc2, success: L("Clear success!")) { kc1, kc2 in
-                        [POSStep(try POSLogo.gsLClear(kc1: kc1, kc2: kc2))]
+                        [.nv(try POSLogo.gsLClear(kc1: kc1, kc2: kc2))]
                     }
                 }
                 POSConfirm(L("Clear All"), question: L("Delete every NV graphic stored in the printer?")) {
-                    model.prepare(POSLogo.gsLClearAll, success: L("Clear success!"))
+                    model.prepare([.nv(POSLogo.gsLClearAll)], success: L("Clear success!"))
                 }
             }
         }

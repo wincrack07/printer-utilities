@@ -122,6 +122,43 @@ final class FlowTests: XCTestCase {
     XCTAssertEqual(bytes, G80.live + packet + printJob)
   }
 
+  /// A logo definition is one frame: Cancel during the probe sends none of it; Cancel after
+  /// its first byte still sends all of it.
+  func testALogoDefinitionIsOneFrame() async throws {
+    let packet = try G80.logos([MonoBitmap(width: 64, height: 64)])
+    let probing = MockTransport(replies: [ok], maxWrite: 1, holdAfter: 2)
+    let early = Task { try await Session(probing, kind: .usb).send([packet], frame: true) }
+    while !probing.holding { try await Task.sleep(for: .milliseconds(2)) }
+    early.cancel()
+    do { try await early.value; XCTFail() } catch {}
+    probing.releaseHold()
+    XCTAssertEqual(probing.bytesWritten, 2, "nothing of the definition")
+
+    let sending = MockTransport(replies: [ok], maxWrite: 1, holdAfter: G80.live.count + 100)
+    let late = Task { try await Session(sending, kind: .usb).send([packet], frame: true) }
+    while !sending.holding { try await Task.sleep(for: .milliseconds(2)) }
+    late.cancel()
+    sending.releaseHold()
+    try await late.value
+    XCTAssertEqual(sending.written, G80.live + packet)
+  }
+
+  /// A timed send's check runs after the port is open and right before the write; a refusal
+  /// sends nothing.
+  func testTimedSendChecksRightBeforeTheWrite() async throws {
+    let mock = MockTransport()
+    let session = Session(mock, kind: .usb)
+    struct Stopped: Error {}
+    do {
+      try await session.timedSend(Data([0x51])) { throw Stopped() }
+      XCTFail()
+    } catch is Stopped {}
+    XCTAssertTrue(mock.written.isEmpty)
+    try await session.timedSend(Data([0x51])) {}
+    XCTAssertEqual(mock.written, Data([0x51]))
+    await session.stop()
+  }
+
   func testProfile() throws {
     var p = Parameters()
     XCTAssertThrowsError(try p.profile())

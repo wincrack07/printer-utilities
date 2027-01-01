@@ -44,16 +44,25 @@ public struct WriteOptions: Sendable {
     /// (bytes written so far, total bytes). Keep it cheap and hop to the main
     /// actor yourself before touching UI state.
     public var progress: (@Sendable (Int, Int) -> Void)?
+    /// One protocol frame that the printer must receive whole once it started, such as an NV
+    /// logo definition. A cancelled task still stops the write before its first byte; after
+    /// that the rest is written even if the calling task is cancelled. The deadline and
+    /// transport errors still stop it, and a stop after the first byte throws
+    /// ``FrameInterrupted`` with the byte count.
+    public var frame: Bool
 
-    /// Configure chunking, pacing, total deadline and optional progress reporting.
+    /// Configure chunking, pacing, total deadline, optional progress reporting and whether
+    /// the write is one frame.
     public init(chunkSize: Int? = nil,
                 interChunkDelay: Duration = .zero,
                 timeout: Duration = .seconds(10),
-                progress: (@Sendable (Int, Int) -> Void)? = nil) {
+                progress: (@Sendable (Int, Int) -> Void)? = nil,
+                frame: Bool = false) {
         self.chunkSize = chunkSize
         self.interChunkDelay = interChunkDelay
         self.timeout = timeout
         self.progress = progress
+        self.frame = frame
     }
 
     /// One logical write, 10 s deadline.
@@ -83,7 +92,7 @@ public protocol PrinterTransport: Actor {
     /// Closes the connection. Safe to call more than once.
     func close() async
     /// Writes the whole buffer, looping over partial writes. Honors chunking,
-    /// inter-chunk delay and the overall deadline in `options`.
+    /// inter-chunk delay, the overall deadline and ``WriteOptions/frame`` in `options`.
     func write(_ data: Data, options: WriteOptions) async throws
     /// Reads exactly `count` bytes or throws ``TransportError/timeout(operation:expected:count:transferred:)``
     /// carrying the partial data.
