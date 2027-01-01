@@ -740,7 +740,8 @@ public enum POSSheet: Identifiable, Hashable {
     /// not installed, or when the window closed meanwhile; never another queue.
     public func driverPrint() async {
         let chosen = settings.driverQueue
-        let session = dispatch.session
+        // The click is accepted now, even though the queue is resolved later.
+        let session = dispatch.session, epoch = dispatch.interruptionCount
         pendingWork += 1
         defer { pendingWork -= 1 }
         do {
@@ -749,7 +750,7 @@ public enum POSSheet: Identifiable, Hashable {
             guard !queue.isEmpty else { throw OperationRefused.queueUnavailable }
             let operation = try dispatch.acceptExplicit(
                 .driverPrint(text: DriverTest.text, title: DriverTest.directTitle), owner: .pos,
-                destination: .spooler(queue: queue), name: queue, detail: nil, since: session)
+                destination: .spooler(queue: queue), name: queue, detail: nil, since: session, epoch: epoch)
             status = try await dispatch.printDriver(operation)
         } catch { report(error) }
     }

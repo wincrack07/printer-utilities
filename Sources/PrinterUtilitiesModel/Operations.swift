@@ -451,8 +451,9 @@ public struct DriverSpooler: Sendable {
   private func make(_ command: PrinterCommand, owner: GateOwner, destination: PrinterDestination,
                     probes: [Interface: PrinterDestination] = [:], key: DestinationKey?, detail: String?, name: String,
                     sensitive: Bool = false, accepted: [PrinterSlot: PrinterAddress],
-                    basedOn: [SettingsGroup: UInt64] = [:], epoch: UInt64? = nil) throws -> PrinterOperation {
-    let targets = [destination] + probes.values
+                    basedOn: [SettingsGroup: UInt64] = [:], epoch: UInt64? = nil,
+                    covers: [PrinterDestination] = []) throws -> PrinterOperation {
+    let targets = [destination] + probes.values + covers
     // The network boundary takes numeric IPv4 in its canonical form only: a host name or
     // another spelling could name a quarantined printer under another key.
     for target in targets {
@@ -477,9 +478,11 @@ public struct DriverSpooler: Sendable {
   public var interruptionCount: UInt64 { interruptions }
 
   /// Accept work for the bar's printer, resolved now. `route` turns the printer into the
-  /// destination the tool opens (for example port 9100, or the admin port 4000).
+  /// destination the tool opens (for example port 9100, or the admin port 4000). `covers` names
+  /// destinations later stages of the same workflow will write to: an interrupted frame to one
+  /// of them since this was accepted refuses it too.
   func acceptSelected(_ command: PrinterCommand, owner: GateOwner, detail: String?, sensitive: Bool = false,
-                      basedOn: [SettingsGroup: UInt64] = [:],
+                      basedOn: [SettingsGroup: UInt64] = [:], covers: [PrinterDestination] = [],
                       route: (PrinterAddress) -> PrinterDestination?) throws -> PrinterOperation {
     guard !closing else { throw OperationRefused.windowClosed }
     let key = currentKey
@@ -487,7 +490,8 @@ public struct DriverSpooler: Sendable {
       throw OperationRefused.noPrinter
     }
     return try make(command, owner: owner, destination: destination, key: key, detail: detail, name: name(key),
-                    sensitive: sensitive, accepted: [.kind: .kind(key.kind), slot: address], basedOn: basedOn)
+                    sensitive: sensitive, accepted: [.kind: .kind(key.kind), slot: address], basedOn: basedOn,
+                    covers: covers)
   }
 
   /// Accept G80's interface test: the feed destination and each checked interface's printer,

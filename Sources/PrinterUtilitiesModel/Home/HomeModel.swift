@@ -350,7 +350,9 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
           guard fresh(group), let count = current?.changes[group] else { throw HomeProblem.readAgain }
           basedOn[group] = count
         }
-        let write = try accept(.g80(command), detail: command.detail, basedOn: basedOn)
+        // The verification at a new address is a later stage: it is covered from now.
+        let later = follow.map { [PrinterDestination.tcp(host: $0, port: 9100, connectTimeout: .seconds(2))] } ?? []
+        let write = try accept(.g80(command), detail: command.detail, basedOn: basedOn, covers: later)
         var readBack: PrinterOperation?
         // After a new network address the old one no longer answers: nothing is read back.
         if follow == nil, let fields = HomeCommands.readBack(request) {
@@ -373,10 +375,11 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
     }
   }
 
-  private func accept(_ command: PrinterCommand, detail: String?, basedOn: [SettingsGroup: UInt64] = [:]) throws
-    -> PrinterOperation
+  private func accept(_ command: PrinterCommand, detail: String?, basedOn: [SettingsGroup: UInt64] = [:],
+                      covers: [PrinterDestination] = []) throws -> PrinterOperation
   {
-    try app.dispatch.acceptSelected(command, owner: .g80, detail: detail, basedOn: basedOn, route: app.dispatch.g80Route)
+    try app.dispatch.acceptSelected(command, owner: .g80, detail: detail, basedOn: basedOn, covers: covers,
+                                    route: app.dispatch.g80Route)
   }
 
   /// Run an accepted request, then read the value back when the family can, and report.
@@ -476,7 +479,8 @@ public struct HomeOperation: PrinterConfirmable, Sendable, Identifiable {
     case .g80:
       guard let verify = try? app.dispatch.acceptExplicit(
         .g80(.verifyAddress(ip)), owner: .g80, destination: .tcp(host: ip, port: 9100, connectTimeout: .seconds(2)),
-        name: ip, detail: nil, accepted: home.operation.accepted, since: home.operation.session)
+        name: ip, detail: nil, accepted: home.operation.accepted, since: home.operation.session,
+        epoch: home.operation.epoch)
       else { return false }
       for attempt in 1...max(1, verifyAttempts) {
         let failure = await app.g80.outcome(of: verify)
