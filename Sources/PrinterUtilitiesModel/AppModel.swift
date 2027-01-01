@@ -603,6 +603,14 @@ public struct AppEnvironment {
     }
   }
 
+  /// The app quits: new work is refused at once, then the window's whole shutdown runs (every
+  /// frame written to the end, every port closed, so a serial port's close drains its queued
+  /// output), and only then does this return.
+  public func prepareToQuit() async {
+    windowClosed()
+    await windowLifecycleSettled()
+  }
+
   /// Printers whose last frame stopped partway (``PrinterDispatch/restartNeeded``): nothing
   /// more is sent to them until ``acknowledgeRestart()``.
   @Published public private(set) var restartNeeded: [String] = []

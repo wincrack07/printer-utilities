@@ -6,8 +6,9 @@ import UtilitiesCore
 import PrinterUtilitiesModel
 
 /// Refuses to quit while firmware is being flashed. An interrupted transfer
-/// leaves the printer in its bootloader. Quitting during an NV definition waits until the
-/// printer has all of it.
+/// leaves the printer in its bootloader. Otherwise quitting refuses new work at once, then
+/// waits for the window's whole shutdown: an NV definition written to the end and every port
+/// closed, so a serial port drains its queued output before the app exits.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
   let app = AppModel(
     settingsURL: Launch.settingsFile ?? POSSettings.defaultURL, tool: Launch.tool,
@@ -20,10 +21,9 @@ import PrinterUtilitiesModel
       alert.runModal()
       return .terminateCancel
     }
-    guard app.dispatch.framesRunning > 0 else { return .terminateNow }
-    let dispatch = app.dispatch
+    let app = self.app
     Task { @MainActor in
-      await dispatch.framesEnded()
+      await app.prepareToQuit()
       sender.reply(toApplicationShouldTerminate: true)
     }
     return .terminateLater

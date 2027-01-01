@@ -318,6 +318,29 @@ extension FrameTests {
         XCTAssertEqual(mock.written, G80.clearLogo)
     }
 
+    /// B2: quitting during a serial frame returns only after the port closed, so the serial
+    /// transport's drain delivered the queued tail.
+    func testQuitWaitsForThePortToClose() async throws {
+        let w = Wire(), b = Barrier(), a = makeApp(w)
+        a.updateSettings { $0.port = .com; $0.serialPath = "fake" }
+        w.writeHook = { _, _ in await b.wait() }
+        let send = Task { await a.pos.send([.nv(POSLogo.gsLClearAll)]) }
+        guard await eventually(.seconds(3), { b.entered }) else { b.release(); return XCTFail() }
+        XCTAssertEqual(a.dispatch.framesRunning, 1)
+        var quit = false
+        let quitting = Task { @MainActor in
+            await a.prepareToQuit()
+            quit = true
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(quit, "quitting waits for the frame")
+        XCTAssertNil(a.pos.prepare([POSStep(Data([42]))]), "nothing new is accepted while quitting")
+        b.release()
+        await quitting.value
+        _ = await send.value
+        XCTAssertEqual(w.events.last, "close serial fake", "\(w.events)")
+    }
+
     /// N1: a frame that failed halfway: the send queued behind it is not sent, and nothing
     /// more goes to that printer until the restart is acknowledged.
     func testWorkQueuedBehindAFailedFrameIsNotSent() async throws {
