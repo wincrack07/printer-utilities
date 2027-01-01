@@ -597,9 +597,11 @@ public struct AppEnvironment {
   /// Send a console write fixed earlier, only on the connection it was fixed for.
   public func runConsole(_ operation: PrinterOperation) async {
     do { try await dispatch.writeConsole(operation, on: connection) } catch {
-      let message = POSAppModel.message(for: error)
+      let failure = (error as? ConsoleWriteFailed)?.error ?? error
+      let message = (failure as? G80Error).map { L($0.rawValue) } ?? POSAppModel.message(for: failure)
       status = message
-      log.append(.error, Data(), note: message)
+      // A failure on the connection was logged there already.
+      if !(error is ConsoleWriteFailed) { log.append(.error, Data(), note: message) }
     }
   }
 

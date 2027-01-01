@@ -708,7 +708,14 @@ public struct DriverSpooler: Sendable {
     let frame: @Sendable (Bool) async -> Void = { [weak self] began in await self?.noteFrame(began) }
     let interrupted: @Sendable () async -> Void = { [weak self] in await self?.frameInterrupted(target) }
     return TransportRecipe(endpoint: Self.endpoint(target), build: make, admit: admit, guardWrite: guardWrite, frame: frame,
-                           interrupted: interrupted, token: token)
+                           interrupted: interrupted, token: token, rate: Self.rate(target))
+  }
+
+  /// A destination's speed in bytes a second, for write deadlines: a serial port's own rate,
+  /// every other link assumed no faster than 9600 baud (as G80 sessions use it).
+  nonisolated static func rate(_ destination: PrinterDestination) -> Int {
+    if case .serial(_, let configuration) = destination { return Session.bytesPerSecond(serial: configuration) }
+    return Session.slowestRate
   }
 
   /// The endpoint a destination's transport reports.
@@ -809,9 +816,12 @@ public struct DriverSpooler: Sendable {
     }
     try await admit(operation)
     guard let transport = consoleTransports[id] else { throw OperationRefused.destinationChanged }
+    // Refused before its first byte when it could not finish in 30 minutes at the link's speed.
+    let rate = consoleDestinations[id].map(Self.rate) ?? Session.slowestRate
+    guard data.count <= Session.largestWrite(bytesPerSecond: rate) else { throw G80Error.tooLarge }
     consolePermit = (transport, data)
     defer { consolePermit = nil }
-    await connection.write(data, connection: id)
+    if let failure = await connection.write(data, connection: id) { throw ConsoleWriteFailed(error: failure) }
   }
 
   private func takeConsolePermit(_ data: Data, transport: UInt64) -> Bool {
@@ -1093,6 +1103,11 @@ public struct DriverSpooler: Sendable {
   var posQueuedCalls: Int { get async { await posLink.queuedCalls } }
 }
 
+/// A console write that failed on its connection, which already logged it.
+struct ConsoleWriteFailed: Error {
+  let error: any Error
+}
+
 /// How to make an operation's transport, away from the main actor.
 private struct TransportRecipe: Sendable {
   let endpoint: TransportEndpoint
@@ -1102,10 +1117,11 @@ private struct TransportRecipe: Sendable {
   let frame: @Sendable (Bool) async -> Void
   let interrupted: @Sendable () async -> Void
   let token: UInt64?
+  let rate: Int
 
   func make() -> AdmittedTransport {
     AdmittedTransport(endpoint: endpoint, make: build, admit: admit, guardWrite: guardWrite, frame: frame,
-                      interrupted: interrupted, token: token)
+                      interrupted: interrupted, token: token, rate: rate)
   }
 }
 
@@ -1132,14 +1148,17 @@ actor AdmittedTransport: PrinterTransport {
   private var logChanged = false
   /// Writes that reached the port (not counting exchanges, which probe or query).
   private(set) var completedWrites = 0
+  /// The link's speed in bytes a second, for write deadlines.
+  private let rate: Int
 
   /// `make` runs only once the first open passed `admit`: nothing is created for a refused
   /// operation.
   init(endpoint: TransportEndpoint, make: @escaping @Sendable () -> any PrinterTransport,
        admit: @escaping @Sendable () async throws -> Void, guardWrite: @escaping @Sendable (Data) async throws -> Void,
        frame: @escaping @Sendable (Bool) async -> Void = { _ in }, interrupted: @escaping @Sendable () async -> Void = {},
-       token: UInt64? = nil) {
+       token: UInt64? = nil, rate: Int = Session.slowestRate) {
     self.endpoint = endpoint
+    self.rate = rate
     self.make = make
     self.admit = admit
     self.guardWrite = guardWrite
@@ -1186,9 +1205,14 @@ actor AdmittedTransport: PrinterTransport {
   }
 
   func write(_ data: Data, options: WriteOptions) async throws {
+    // Every write gets at least 10 s plus its bytes at the link's speed (a console write, say,
+    // asks only for the 10 s default), and one that could not finish in 30 minutes is refused
+    // before anything is checked or written.
+    guard data.count <= Session.largestWrite(bytesPerSecond: rate) else { throw G80Error.tooLarge }
+    var options = options
+    options.timeout = max(options.timeout, Session.writeDeadline(bytes: data.count, bytesPerSecond: rate))
     try await guardWrite(data)
     if options.frame || NVDefinition.found(in: data) {
-      var options = options
       options.frame = true
       // The last check passed: from here the printer must get the whole frame.
       try Task.checkCancellation()

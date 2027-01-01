@@ -83,6 +83,16 @@ public struct FrameInterrupted: Error, Sendable {
     }
 }
 
+extension FrameInterrupted: LocalizedError {
+    /// Localized English or Spanish message: the printer may be waiting for the rest, then why.
+    public var errorDescription: String? {
+        let reason = (reason as? TransportError)?.userMessage ?? reason.localizedDescription
+        return PKStrings.text("error.frameInterrupted",
+                              "The transfer stopped before the printer confirmed every byte. The printer may be waiting for the rest: switch it off and on before using it.")
+            + " " + reason
+    }
+}
+
 extension TransportError: LocalizedError {
     /// Localized English or Spanish message suitable for a dialog.
     public var errorDescription: String? {

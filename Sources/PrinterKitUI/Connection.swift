@@ -204,10 +204,12 @@ public typealias DeviceTransportFactory = @Sendable (DeviceTarget) -> any Printe
     }
 
     /// Write a user-confirmed sequence on the connection it was prepared for. Refused, with
-    /// nothing written, unless that very connection is still open and authorized.
-    package func write(_ data: Data, connection: UInt64) async {
-        guard connection == connectionID else { return }
-        await run { try await $0.write(data) }
+    /// nothing written, unless that very connection is still open and authorized. Returns the
+    /// write's failure, which is also logged.
+    @discardableResult
+    package func write(_ data: Data, connection: UInt64) async -> Error? {
+        guard connection == connectionID else { return nil }
+        return await run { try await $0.write(data) }
     }
 
     /// Wait briefly for a reply. Reads only.
@@ -218,17 +220,21 @@ public typealias DeviceTransportFactory = @Sendable (DeviceTarget) -> any Printe
         }
     }
 
-    private func run(_ body: (any PrinterTransport) async throws -> Void) async {
-        guard state == .connected, !busy, let transport, authorized else { return }
+    @discardableResult
+    private func run(_ body: (any PrinterTransport) async throws -> Void) async -> Error? {
+        guard state == .connected, !busy, let transport, authorized else { return nil }
         busy = true
         defer { busy = false }
+        var failure: Error?
         do { try await body(transport) } catch {
+            failure = error
             log.append(.error, Data(), note: (error as? TransportError)?.userMessage ?? error.localizedDescription)
         }
         if state == .connected, !(await transport.isOpen) {
             self.transport = nil
             state = .idle
         }
+        return failure
     }
 }
 

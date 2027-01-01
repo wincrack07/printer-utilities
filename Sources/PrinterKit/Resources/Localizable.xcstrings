@@ -103,6 +103,23 @@
         }
       }
     },
+    "error.frameInterrupted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The transfer stopped before the printer confirmed every byte. The printer may be waiting for the rest: switch it off and on before using it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La transferencia se detuvo antes de que la impresora confirmara todos los bytes. La impresora puede estar esperando el resto: apágala y enciéndela antes de usarla."
+          }
+        }
+      }
+    },
     "error.invalidParameter": {
       "extractionState": "manual",
       "localizations": {
