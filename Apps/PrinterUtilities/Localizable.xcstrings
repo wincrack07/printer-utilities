@@ -9384,18 +9384,18 @@
         }
       }
     },
-    "Switch the printer off and on" : {
+    "Switch %@ off and on" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Switch the printer off and on"
+            "value" : "Switch %@ off and on"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apaga y enciende la impresora"
+            "value" : "Apaga y enciende %@"
           }
         }
       }
@@ -9908,6 +9908,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "La impresora elegida cambió o se cerró la ventana."
+          }
+        }
+      }
+    },
+    "The printer was restarted after this was started. Start it again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The printer was restarted after this was started. Start it again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La impresora se reinició después de iniciar esto. Vuelve a iniciarlo."
+          }
+        }
+      }
+    },
+    "The transfer of %lld bytes stopped before the printer confirmed it. The printer may be waiting for the rest: switch it off and on before using it. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The transfer of %lld bytes stopped before the printer confirmed it. The printer may be waiting for the rest: switch it off and on before using it. %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La transferencia de %lld bytes se detuvo antes de que la impresora la confirmara. La impresora puede estar esperando el resto: apágala y enciéndela antes de usarla. %@"
           }
         }
       }

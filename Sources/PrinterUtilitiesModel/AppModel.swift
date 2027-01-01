@@ -118,6 +118,7 @@ public struct AppEnvironment {
     dispatch.name = { [weak self] key in self?.name(for: key) ?? "" }
     dispatch.restartChanged = { [weak self] in
       guard let self else { return }
+      quarantined = dispatch.quarantined
       restartNeeded = dispatch.restartNeeded
     }
     dispatch.posConnectTimeout = { [weak self] in .seconds(self?.pos.settings.connectTimeout ?? 1) }
@@ -190,6 +191,8 @@ public struct AppEnvironment {
   /// The printer may have changed: clear, synchronously, every value read from another
   /// printer, and close the port POS keeps open for the previous one.
   private func destinationChanged() {
+    // A different device at a quarantined USB port releases it.
+    dispatch.devicesListed(detect.printers)
     g80.destinationMayHaveChanged()
     home.destinationMayHaveChanged()
     let key = dispatch.currentKey
@@ -622,12 +625,22 @@ public struct AppEnvironment {
   /// Set by the first ``prepareToQuit()`` and never cleared.
   private var quitting: Task<Void, Never>?
 
-  /// Printers whose last frame stopped partway (``PrinterDispatch/restartNeeded``): nothing
-  /// more is sent to them until ``acknowledgeRestart()``.
+  /// Physical endpoints whose last frame ended without every byte confirmed
+  /// (``PrinterDispatch/quarantined``): nothing more is sent to them until the restart of
+  /// each is acknowledged.
+  @Published public private(set) var quarantined: [Quarantine] = []
+
+  /// The IDs of ``quarantined``.
   @Published public private(set) var restartNeeded: [String] = []
 
-  /// The user switched those printers off and on.
-  public func acknowledgeRestart() { dispatch.acknowledgeRestart() }
+  /// The user switched the endpoint with this ID off and on. Only that endpoint is released;
+  /// work accepted before its frame was interrupted stays refused.
+  public func acknowledgeRestart(_ id: String) { dispatch.acknowledgeRestart(id) }
+
+  /// The user switched the printer the bar selects off and on.
+  public func acknowledgeRestart() {
+    if let entry = dispatch.quarantine(for: dispatch.currentKey.address) { dispatch.acknowledgeRestart(entry.id) }
+  }
 
   /// Window closing: refuse and drop pending requests, stop AutoSend, G80's timers and
   /// action, Net Monitor and the console, wait for each and for admitted work, close the POS

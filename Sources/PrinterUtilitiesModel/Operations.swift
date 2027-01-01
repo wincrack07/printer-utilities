@@ -160,6 +160,11 @@ public struct PrinterOperation: Sendable, Identifiable, PrinterConfirmable {
   /// The change count of each group its bytes were built from (Home's composite writes).
   /// Refused when another write may have changed a group since.
   let basedOn: [SettingsGroup: UInt64]
+  /// The physical endpoints it writes to (``PrinterDispatch/physical(_:)``), for the quarantine.
+  let endpoints: Set<String>
+  /// The interruption count when it was accepted: an interrupted frame to one of its
+  /// endpoints since then refuses it for good.
+  let epoch: UInt64
 
   /// What happens to its reply.
   public var reply: ReplyHandling {
@@ -173,7 +178,7 @@ public struct PrinterOperation: Sendable, Identifiable, PrinterConfirmable {
   fileprivate init(id: UInt64, owner: GateOwner, command: PrinterCommand, destination: PrinterDestination,
                    probes: [Interface: PrinterDestination], key: DestinationKey?, detail: String?, destinationName: String,
                    sensitive: Bool, session: UInt64, dispatcher: UInt64, accepted: [PrinterSlot: PrinterAddress],
-                   basedOn: [SettingsGroup: UInt64]) {
+                   basedOn: [SettingsGroup: UInt64], endpoints: Set<String>, epoch: UInt64) {
     self.id = id
     self.owner = owner
     self.command = command
@@ -187,6 +192,8 @@ public struct PrinterOperation: Sendable, Identifiable, PrinterConfirmable {
     self.dispatcher = dispatcher
     self.accepted = accepted
     self.basedOn = basedOn
+    self.endpoints = endpoints
+    self.epoch = epoch
   }
 }
 
@@ -205,6 +212,22 @@ public enum OperationRefused: Error, Equatable, Sendable {
   /// A frame to this printer stopped partway: it may be waiting for the rest. Nothing more is
   /// sent to it until the user confirms it was switched off and on.
   case restartNeeded
+  /// It was accepted before a frame to its printer stopped partway. It is never sent, even
+  /// after the restart was acknowledged: the user starts it again.
+  case startAgain
+}
+
+/// A physical endpoint whose last frame ended without every byte confirmed (and, over serial,
+/// drained). Every write to it is refused until the user acknowledges the restart.
+public struct Quarantine: Equatable, Sendable, Identifiable {
+  /// The endpoint's ID: the USB location, host and port, or serial path.
+  public let id: String
+  /// The name the connection bar gives it.
+  public let name: String
+  /// The physical endpoint the check compares (``PrinterDispatch/physical(_:)``).
+  let match: String
+  /// The USB device the frame went to, to recognise a different device at that port.
+  let device: USBPrinter?
 }
 
 /// Work that stopped after part of it reached the printer: `sent` of `total` steps were
@@ -298,11 +321,20 @@ public struct DriverSpooler: Sendable {
   /// Cancel, closing the window and quitting wait for it.
   public private(set) var framesRunning = 0
   private var frameWaiters: [CheckedContinuation<Void, Never>] = []
-  /// Printers (by endpoint, ``PrinterDispatch/endpoint(_:)``) whose last frame stopped
-  /// partway. Every operation for one of them is refused until ``acknowledgeRestart()``.
-  public private(set) var restartNeeded: [String] = []
-  /// Told when ``restartNeeded`` changes. Set by ``AppModel``.
+  /// Physical endpoints whose last frame ended without every byte confirmed. Every operation
+  /// for one of them is refused until ``acknowledgeRestart(_:)``. See “Frames” in
+  /// `docs/architecture.md`.
+  public private(set) var quarantined: [Quarantine] = []
+  /// The IDs of ``quarantined``.
+  public var restartNeeded: [String] { quarantined.map(\.id) }
+  /// Told when ``quarantined`` changes. Set by ``AppModel``.
   var restartChanged: @MainActor () -> Void = {}
+  /// Interrupted frames so far, and the count at the last one per physical endpoint.
+  /// Operations accepted before that count are refused for good.
+  private var interruptions: UInt64 = 0
+  private var interruptedAt: [String: UInt64] = [:]
+  /// The printer behind each connection the console opened, as its connect operation routed it.
+  private var consoleDestinations: [UInt64: PrinterDestination] = [:]
   /// How many admitted writes may have changed each group, and the last one that did. The
   /// app cannot tell whether a network address and a USB attach are the same printer, so a
   /// write to any printer counts.
@@ -355,9 +387,11 @@ public struct DriverSpooler: Sendable {
                     sensitive: Bool = false, accepted: [PrinterSlot: PrinterAddress],
                     basedOn: [SettingsGroup: UInt64] = [:]) -> PrinterOperation {
     nextID += 1
+    let endpoints = Set(([destination] + probes.values).map(physical))
     return PrinterOperation(id: nextID, owner: owner, command: command, destination: destination, probes: probes, key: key,
                             detail: detail, destinationName: name, sensitive: sensitive, session: session,
-                            dispatcher: identity, accepted: accepted, basedOn: basedOn)
+                            dispatcher: identity, accepted: accepted, basedOn: basedOn, endpoints: endpoints,
+                            epoch: interruptions)
   }
 
   /// Accept work for the bar's printer, resolved now. `route` turns the printer into the
@@ -463,15 +497,13 @@ public struct DriverSpooler: Sendable {
 
   /// The one check every write passes: after gate admission, immediately before its
   /// transport is opened or written. Refuses when the window closed since the operation was
-  /// accepted, or when any slot it depends on now resolves to something else.
+  /// accepted, when any slot it depends on now resolves to something else, and when any
+  /// physical endpoint it writes to is quarantined or was since it was accepted.
   func admit(_ operation: PrinterOperation) async throws {
     try Task.checkCancellation()
     guard operation.dispatcher == identity else { throw OperationRefused.destinationChanged }
     guard !closing, operation.session == session else { throw OperationRefused.windowClosed }
-    if !restartNeeded.isEmpty,
-       ([operation.destination] + operation.probes.values).contains(where: { restartNeeded.contains(Self.endpoint($0).id) }) {
-      throw OperationRefused.restartNeeded
-    }
+    try checkQuarantine(operation)
     for (slot, address) in operation.accepted {
       let live: PrinterAddress?
       if slot == .bootloader {
@@ -679,6 +711,7 @@ public struct DriverSpooler: Sendable {
     await connection.connect(transport)
     if connection.transport as AnyObject === transport, let token = transport.token {
       consoleTransports = [connection.connectionID: token]
+      consoleDestinations = [connection.connectionID: operation.destination]
     }
   }
 
@@ -759,20 +792,114 @@ public struct DriverSpooler: Sendable {
     waiters.forEach { $0.resume() }
   }
 
-  /// A frame to `destination` stopped after its first byte: refuse everything for that printer
-  /// until the user confirms it was switched off and on. Runs before the next queued write.
+  // MARK: Quarantine
+
+  /// The physical endpoint an operation's destination writes to: the USB port (shared by a
+  /// printer and a bootloader at the same location), the network host (every port), the
+  /// serial path, the console's pinned printer. A datagram may reach any network printer and
+  /// a print queue any printer: they stand for every network endpoint, and every endpoint.
+  func physical(_ destination: PrinterDestination) -> String {
+    switch destination {
+    case .usb(let printer): return "port:" + String(format: "%08X", printer.locationID)
+    case .hid(let device): return "port:" + String(format: "%08X", device.locationID ?? 0)
+    case .tcp(let host, _, _): return "net:" + host
+    case .serial(let path, _): return "serial:" + path
+    case .console(let connection): return consoleDestinations[connection].map(physical) ?? Self.anyEndpoint
+    case .datagram: return Self.anyNetwork
+    case .spooler: return Self.anyEndpoint
+    }
+  }
+
+  private static let anyEndpoint = "*"
+  private static let anyNetwork = "net:*"
+
+  /// Whether `quarantine` covers the physical endpoint `match`.
+  private static func covers(_ quarantine: String, _ match: String) -> Bool {
+    match == anyEndpoint || quarantine == match || (match == anyNetwork && quarantine.hasPrefix("net:"))
+  }
+
+  /// THE RULE, for every write path: refused while an endpoint it writes to is quarantined, and
+  /// for good once a frame to one of them was interrupted after the operation was accepted.
+  private func checkQuarantine(_ operation: PrinterOperation) throws {
+    for match in operation.endpoints {
+      if quarantined.contains(where: { Self.covers($0.match, match) }) { throw OperationRefused.restartNeeded }
+      if interruptedAt.contains(where: { Self.covers($0.key, match) && $0.value > operation.epoch }) {
+        throw OperationRefused.startAgain
+      }
+    }
+  }
+
+  /// A frame to `destination` ended without every byte confirmed (any failure once its last
+  /// check passed, a first write whose delivery is unknown, a serial drain that did not
+  /// finish): quarantine its physical endpoint and invalidate everything accepted for it
+  /// before. Runs before the next queued write.
   func frameInterrupted(_ destination: PrinterDestination) {
-    let id = Self.endpoint(destination).id
-    guard !restartNeeded.contains(id) else { return }
-    restartNeeded.append(id)
+    if case .console(let connection) = destination {
+      // Reported under the printer the console is pinned to.
+      if let pinned = consoleDestinations[connection] { frameInterrupted(pinned) }
+      return
+    }
+    let match = physical(destination)
+    guard match != Self.anyEndpoint, match != Self.anyNetwork else { return }
+    interruptions += 1
+    interruptedAt[match] = interruptions
+    guard !quarantined.contains(where: { $0.match == match }) else { return }
+    let endpoint = Self.endpoint(destination)
+    var name = endpoint.displayName
+    var device: USBPrinter?
+    switch destination {
+    case .usb(let printer):
+      device = printer
+      if let product = printer.product { name = String(format: L("%@ · %@"), product, endpoint.displayName) }
+    case .hid(let bootloader):
+      name = String(format: L("%@ · %@"), bootloader.product ?? "HID", "USB " + endpoint.id)
+    default: break
+    }
+    quarantined.append(Quarantine(id: endpoint.id, name: name, match: match, device: device))
     restartChanged()
   }
 
-  /// The user switched the printers named in ``restartNeeded`` off and on: they may be written again.
-  func acknowledgeRestart() {
-    guard !restartNeeded.isEmpty else { return }
-    restartNeeded = []
+  /// The user switched the endpoint with this ID off and on: it may be written again. Work
+  /// accepted before its frame was interrupted stays refused. Other endpoints stay quarantined.
+  func acknowledgeRestart(_ id: String) {
+    guard quarantined.contains(where: { $0.id == id }) else { return }
+    quarantined.removeAll { $0.id == id }
     restartChanged()
+  }
+
+  /// The quarantine of the bar's printer, if any.
+  func quarantine(for address: PrinterAddress?) -> Quarantine? {
+    let match: String
+    switch address {
+    case .usb(let printer)?: match = "port:" + String(format: "%08X", printer.locationID)
+    case .network(let host)?:
+      let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+      match = "net:" + (IPv4Octets(host)?.description ?? host)
+    case .serial(let path, _)?: match = "serial:" + path
+    default: return nil
+    }
+    return quarantined.first { $0.match == match }
+  }
+
+  /// USB discovery listed `printers`. A quarantined USB port now holding a device proven to be
+  /// another one (another vendor or product ID, or another serial number where both report
+  /// one) is released: that device never received the broken frame. The same printer attached
+  /// again (a new session or registry entry) stays quarantined, since re-attaching it proves
+  /// no restart. Work accepted before stays refused either way.
+  func devicesListed(_ printers: [USBPrinter]) {
+    let replaced = quarantined.filter { entry in
+      guard let old = entry.device else { return false }
+      return printers.contains { $0.locationID == old.locationID && Self.provenDifferent($0, old) }
+    }
+    guard !replaced.isEmpty else { return }
+    quarantined.removeAll { entry in replaced.contains(entry) }
+    restartChanged()
+  }
+
+  private static func provenDifferent(_ a: USBPrinter, _ b: USBPrinter) -> Bool {
+    if a.vendorID != b.vendorID || a.productID != b.productID { return true }
+    guard let x = a.serialNumber, let y = b.serialNumber, !x.isEmpty, !y.isEmpty else { return false }
+    return x != y
   }
 
   /// Wait until no frame is being written.
@@ -904,9 +1031,14 @@ actor AdmittedTransport: PrinterTransport {
         do { return .success(try await self.innerWrite(data, options: options)) } catch { return .failure(error) }
       }
       frameWrite = task
-      let result = await task.value
+      var result = await task.value
       if frameWrite == task { frameWrite = nil }
-      if case .failure(let error) = result, error is FrameInterrupted { await interrupted() }
+      if case .failure(let error) = result {
+        // Past the last check, any failure leaves the printer in an unknown state: the first
+        // write may have handed bytes over before it failed.
+        if !(error is FrameInterrupted) { result = .failure(FrameInterrupted(unknownOf: data.count, reason: error)) }
+        await interrupted()
+      }
       await frame(false)
       try result.get()
     } else {

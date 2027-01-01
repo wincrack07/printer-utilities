@@ -36,6 +36,9 @@ final class Wire: @unchecked Sendable {
     var openHook: @Sendable (String) async throws -> Void = { _ in }
     /// Runs inside every write (and the write of an exchange), before the bytes count as written.
     var writeHook: @Sendable (String, Data) async -> Void = { _, _ in }
+    /// Runs inside every write before the hook: a non-nil error fails the write, with nothing
+    /// recorded, and the transport stays open (a device that stopped accepting data).
+    var writeFailure: @Sendable (String, Data) -> (any Error)? = { _, _ in nil }
     /// Runs when a transport is given a traffic log.
     var logHook: @Sendable (String) -> Void = { _ in }
 
@@ -116,6 +119,7 @@ actor FakeTransport: PrinterTransport {
 
     func write(_ data: Data, options: WriteOptions) async throws {
         guard opened else { throw TransportError.notOpen }
+        if let failure = wire.writeFailure(label, data) { throw failure }
         await wire.writeHook(label, data)
         log?.record(.sent, data)
         wire.record("\(label) " + data.map { String(format: "%02X", $0) }.joined(separator: " "))

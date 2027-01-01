@@ -257,7 +257,11 @@ public enum POSSheet: Identifiable, Hashable {
     /// A frame cut by a transport error or its deadline: the exact bytes, and that the printer
     /// may wait for the rest.
     public nonisolated static func frameMessage(_ frame: FrameInterrupted, reason: String) -> String {
-        String(format: L("The transfer stopped after %lld of %lld bytes. The printer may be waiting for the rest: switch it off and on before using it. %@"),
+        if frame.deliveryUnknown {
+            return String(format: L("The transfer of %lld bytes stopped before the printer confirmed it. The printer may be waiting for the rest: switch it off and on before using it. %@"),
+                          Int64(frame.total), reason)
+        }
+        return String(format: L("The transfer stopped after %lld of %lld bytes. The printer may be waiting for the rest: switch it off and on before using it. %@"),
                Int64(frame.sent), Int64(frame.total), reason)
     }
 
@@ -278,6 +282,8 @@ public enum POSSheet: Identifiable, Hashable {
                 return L("That print queue is not available, or macOS has no default printer. Choose a printer. Nothing was printed.")
             case .restartNeeded:
                 return L("The last transfer to this printer stopped partway. Switch it off and on first.")
+            case .startAgain:
+                return L("The printer was restarted after this was started. Start it again.")
             }
         }
         if error is POSLinkError { return L("The printer selection changed before this command was sent. Nothing was sent.") }

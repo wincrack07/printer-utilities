@@ -599,7 +599,8 @@ extension Parameters {
     case OperationRefused.destinationChanged, OperationRefused.windowClosed:
       return L("The printer selection changed before this command was sent. Nothing was sent.")
     case OperationRefused.noPrinter: return L(G80Error.target.rawValue)
-    case OperationRefused.interfaceGone, OperationRefused.queueUnavailable, OperationRefused.restartNeeded:
+    case OperationRefused.interfaceGone, OperationRefused.queueUnavailable, OperationRefused.restartNeeded,
+      OperationRefused.startAgain:
       return POSAppModel.message(for: error)
     case let error as TransportError: return GateText.transport(error)
     case let error as G80Error: return L(error.rawValue)
@@ -673,12 +674,18 @@ extension Parameters {
       let link = try await dispatch.firmwareTransport(operation)
       try Task.checkCancellation()
       let updater = Updater(link, inputSize: device.inputSize, outputSize: device.outputSize, delay: updaterDelay)
-      try await updater.flash(firmware) { phase in
-        await MainActor.run {
-          // The first HID write follows; from here the update must run to the end.
-          if phase == .options { self.flashCancellable = false }
-          progress(phase)
+      do {
+        try await updater.flash(firmware) { phase in
+          await MainActor.run {
+            // The first HID write follows; from here the update must run to the end.
+            if phase == .options { self.flashCancellable = false }
+            progress(phase)
+          }
         }
+      } catch {
+        // A transfer that failed after its first HID write is an interrupted frame.
+        if !flashCancellable { dispatch.frameInterrupted(operation.destination) }
+        throw error
       }
       alert = L("Upgrade completed. Close the print head.")
       succeeded = true
