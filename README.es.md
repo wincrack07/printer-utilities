@@ -1,288 +1,204 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark-es.png">
+    <img alt="Printer Utilities para macOS se conecta a impresoras de tickets por USB, por puerto serie o por red." src="assets/banner-light-es.png" width="100%">
+  </picture>
+</p>
 
-<img src="docs/icon.png" width="128" alt="Ícono de Printer Utilities">
+<p align="center">
+  <img alt="macOS 14 o posterior" src="https://img.shields.io/badge/macOS-14%2B-f1b82d?style=flat-square&labelColor=2b1b0f">
+  <img alt="Swift 5.9" src="https://img.shields.io/badge/Swift-5.9-dce7f5?style=flat-square&labelColor=2b1b0f">
+  <img alt="Universal para Apple silicon e Intel" src="https://img.shields.io/badge/universal-arm64%20%2B%20x86__64-fdfcfa?style=flat-square&labelColor=2b1b0f">
+  <img alt="Inglés y español" src="https://img.shields.io/badge/idiomas-EN%20%C2%B7%20ES-dce7f5?style=flat-square&labelColor=2b1b0f">
+  <a href="LICENSE"><img alt="Licencia MIT" src="https://img.shields.io/badge/licencia-MIT-f1b82d?style=flat-square&labelColor=2b1b0f"></a>
+</p>
 
-# Printer Utilities
+<p align="center">
+  <a href="README.md">English</a> · <b>Español</b>
+</p>
 
-**Herramientas de configuración y prueba para impresoras de tickets, nativas en Mac.**
+<p align="center">
+  <b>Configura y prueba impresoras de tickets con G80 Utility y POS Printer Test en una sola app nativa para Mac.</b>
+</p>
 
-G80 Utility y POS Printer Test, dos programas para Windows que vienen con estas impresoras,
-reunidos en una sola app para macOS que reconoce la impresora USB apenas la conectas.
-
-[English](README.md)
-
-![macOS 14+](https://img.shields.io/badge/macOS-14%2B-1d1d1f?logo=apple&logoColor=white)
-![Swift 5.9](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)
-![SwiftUI](https://img.shields.io/badge/SwiftUI-3562f5)
-[![Licencia: MIT](https://img.shields.io/badge/Licencia-MIT-green)](LICENSE)
-[![CI](https://github.com/wincrack07/printer-utilities/actions/workflows/ci.yml/badge.svg)](https://github.com/wincrack07/printer-utilities/actions/workflows/ci.yml)
-
-</div>
-
-![Inicio, con las tareas de la impresora en tarjetas](docs/screenshots/app/es/home.png)
-
-**Todavía no se ha probado con una impresora real.** Cada comando que envía la app se
-comparó con los programas originales de Windows, leyéndolos y con pruebas automáticas, pero
-hasta ahora ninguna impresora se ha conectado a esta app. Si la pruebas, por favor
-[cuéntanos qué pasó](#cómo-contribuir).
-
-Las impresoras de tickets como la Gainscha G80 traen programas de configuración y de prueba
-que solo funcionan en Windows. Para cambiar un ajuste, cargar un logo o actualizar el
-firmware desde una Mac hacía falta una PC con Windows o una máquina virtual. Printer
-Utilities hace lo mismo de forma nativa: se comunica con la impresora por USB, por puerto
-serie o por la red, sin Windows, sin drivers y sin programas del fabricante.
-
-> [!NOTE]
-> Printer Utilities es un proyecto independiente. No está afiliado, respaldado ni
-> patrocinado por Gainscha ni por ningún otro fabricante de impresoras. Los nombres de
-> productos y empresas pertenecen a sus dueños y se usan solo para indicar con qué
-> impresoras y programas funciona la app.
-
-> [!WARNING]
-> Esta app no se ha probado con hardware real. Guardar ajustes en la impresora o
-> actualizar su firmware puede dejarla inservible si algo sale mal. Úsala bajo tu propio
-> riesgo y no actualices el firmware de una impresora que no puedas permitirte perder.
-
-## Lo principal
-
-- **Inicio para las tareas de todos los días.** La app abre en Inicio: la impresora y una
-  tarjeta por tarea. Ve y cambia la dirección IP, busca impresoras en la red, activa o
-  desactiva el zumbador, elige un juego de caracteres por idioma e imprime una muestra,
-  ajusta el ancho del papel y la densidad, e imprime una página de prueba, corta o abre el
-  cajón. Inicio usa los mismos comandos que las dos herramientas.
-- **Las herramientas originales en Avanzado.** G80 Utility y POS Printer Test, sin
-  cambios, están en Avanzado en la barra lateral. Las tres vistas comparten la misma barra
-  de conexión y la misma consola de tráfico.
-- **Detección USB automática.** Al conectar una impresora USB, la app la selecciona, cambia
-  a USB y usa los comandos que corresponden: los de G80 Utility para una Gainscha G80 y
-  los de POS Printer Test para cualquier otra. Si no puede saberlo, Inicio pregunta una
-  vez. Si la desconectas, se detiene todo lo que la estaba
-  usando, y si vuelves a conectar la misma impresora, se selecciona de nuevo. La detección
-  solo lee los descriptores USB: nunca abre la impresora ni le envía nada.
-- **Cuatro formas de conectarse.** USB, puerto serie (puerto, velocidad y control de flujo),
-  red (TCP en el puerto 9100) y una búsqueda que encuentra impresoras en la red local por
-  difusión UDP (IP automática).
-- **G80 Utility.** Envía texto o hexadecimal, una vez o de forma periódica. Lee y guarda
-  los ajustes de la impresora: red, página de códigos, velocidad y densidad de impresión,
-  cortador, zumbador, interruptores DIP y más. Descarga, imprime y borra logos NV. Lee los
-  contadores, el estado en vivo y los nombres de Wi-Fi y Bluetooth. Hace autopruebas y
-  cortes, graba el número de serie, importa y guarda archivos de ajustes.
-- **POS Printer Test.** Imprime hasta tres páginas de texto o hexadecimal, con
-  repeticiones, numeración y fecha y hora, o envíalas en bucle (Envío automático). Corta el
-  papel, abre el cajón, imprime la autoprueba y restablece los valores de fábrica. Cambia la
-  IP, el ID y el DHCP de una impresora de red, hazle ping y vigila su estado (Monitor de
-  red). La ventana Avanzado agrega páginas de códigos, códigos de barras y QR, logos NV e
-  imágenes raster, interruptores DIP, marca negra, Wi-Fi, Bluetooth, tickets de turno y
-  ahorro de papel. Imprimir con driver manda una página de prueba por una cola de
-  impresión de macOS.
-- **Confirmación antes de guardar ajustes.** Los comandos que cambian un ajuste guardado en
-  la impresora piden confirmación. La pregunta dice a qué impresora va y, cuando lo hay, el
-  valor que se va a escribir.
-- **Actualización de firmware por HID.** El firmware de la G80 se envía al cargador de
-  arranque de la impresora (USB HID). Los archivos HEX se revisan antes: si tienen sumas de
-  verificación incorrectas, registros cortos o datos superpuestos, desordenados o con
-  huecos, se rechazan indicando la línea.
-- **Inglés y español.** La interfaz sigue el idioma del sistema o el que elijas en
-  Configuración (⌘,).
-- **Registro de tráfico.** Una consola hexadecimal muestra cada byte enviado y recibido,
-  con su hora.
-- **No envía nada por su cuenta.** La app arranca desconectada y no envía nada hasta que
-  haces clic.
-
-## Un recorrido
-
-### Inicio
-
-Inicio muestra la impresora seleccionada y una tarjeta por tarea: Red, Pitido, Caracteres,
-Papel y corte, y Prueba. Cada tarjeta muestra solo los controles para los que la impresora
-tiene un comando. En una G80, **Leer configuración** muestra los valores actuales y cada
-cambio se vuelve a leer. Todo cambio de un ajuste guardado pide confirmación y nombra la
-impresora y el valor. Lo que envía cada tarjeta está en [docs/home.md](docs/home.md).
-
-### Avanzado: dos herramientas, una barra de conexión
-
-Elige una herramienta en Avanzado, en la barra lateral, y la conexión arriba: USB, Serie
-o Red. POS Printer Test tiene sus herramientas de red (Conectar, Ping, Monitor de red, IP automática)
-junto al tipo de impresora.
-
-![Ventana principal de POS Printer Test](docs/screenshots/app/es/pos-main.png)
-
-### Contadores, estado y pruebas
-
-La pestaña Estadísticas de G80 Utility lee los contadores de avance, líneas impresas,
-cortes, aperturas del cabezal y fin de papel, el voltaje de alimentación y la temperatura
-del cabezal, y lanza las pruebas que trae la impresora.
-
-![Pestaña Estadísticas de G80 Utility](docs/screenshots/app/es/g80-4-statistics.png)
-
-### Firmware
-
-La pestaña Actualizar firmware espera a que el cargador de arranque de la impresora
-aparezca como dispositivo USB HID, analiza el archivo y solo entonces permite instalarlo.
-Mientras se instala, la app no deja salir ni cerrar la ventana.
-
-![Pestaña Actualizar firmware de G80 Utility](docs/screenshots/app/es/g80-5-firmware.png)
-
-### Ajustes avanzados
-
-La ventana Avanzado de POS Printer Test reúne los comandos menos comunes: páginas de
-códigos, códigos de barras, logos, interruptores DIP para impresoras de 58, 76 y 80 mm,
-zumbador, densidad y sensibilidad de marca negra. Cada uno abre su propia hoja.
-
-![Ventana Avanzado de POS Printer Test](docs/screenshots/app/es/pos-advanced.png)
-
-### Consola hexadecimal
-
-La consola se abre debajo de cualquiera de las dos herramientas. Registra el tráfico de
-ambas y puede enviar hexadecimal directo a la impresora seleccionada.
-
-El registro queda en memoria (las últimas 5.000 entradas) hasta que lo borras o cierras la
-app; solo sale de ahí cuando copias filas. Contiene cada byte enviado a una impresora y
-leído de ella, salvo:
-
-- las escrituras POS que llevan una clave Wi-Fi, un PIN Bluetooth o un comando Wi-Fi con
-  contraseña (Wi-Fi Set, Set All, Bluetooth): la fila muestra su tamaño y
-  «bytes ocultos: contienen una contraseña o clave»;
-- la contraseña Wi-Fi de la G80, al escribirla o leerla: ese intercambio no se registra.
-
-Revisa lo que copias antes de compartirlo: lo demás que escribas en un comando, como una
-dirección o un nombre de red, aparece tal como se envió.
-
-![Consola hexadecimal debajo de POS Printer Test](docs/screenshots/app/es/pos-console.png)
-
-En [docs/screenshots/app](docs/screenshots/app/) hay capturas de cada pestaña y hoja, en
-inglés y en español.
-
-## Instalación
-
-Todavía no hay una versión para descargar: hay que compilar la app.
-
-Requisitos:
-
-- macOS 14 o posterior para usar la app.
-- Xcode con el SDK de macOS. El paquete declara Swift tools 5.9; el desarrollo se hace con
-  Xcode 27.3.
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen) para generar el proyecto de Xcode:
-  `brew install xcodegen`.
-
-```sh
+```bash
 git clone https://github.com/wincrack07/printer-utilities.git
 cd printer-utilities
 make apps
 open "build/Printer Utilities.app"
 ```
 
-`make apps` genera el proyecto de Xcode, compila la app en Release para Apple silicon e
-Intel (arm64 y x86_64) con firma ad hoc y runtime reforzado, y la copia a
-`build/Printer Utilities.app`. Falla si la firma no pasa `codesign --verify --strict`, si
-falta alguna de las dos arquitecturas o si la app lleva el permiso de depuración
-(get-task-allow). El Makefile busca XcodeGen en `/opt/homebrew/bin`; en una Mac Intel usa
-`make apps XCODEGEN=$(which xcodegen)`.
+Compila la app con Xcode y [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). Todavía no hay una versión compilada para descargar.
 
-### Abrirla en otra Mac
+**La app pasa las [pruebas automatizadas](https://github.com/wincrack07/printer-utilities/actions/workflows/ci.yml). Nadie la ha probado todavía con una impresora real.** Empieza por la [guía para la primera prueba](docs/first-hardware-test.es.md). Guardar ajustes o actualizar el firmware puede dejar la impresora inservible. Cargar logos NV en la impresora puede reemplazar todos los que tenga guardados.
 
-La app no está firmada con un certificado Developer ID ni notarizada, así que Gatekeeper la
-bloquea en cualquier Mac distinta de la que la compiló. Para abrirla ahí puedes:
+---
 
-- intentar abrirla una vez y luego ir a Configuración del Sistema › Privacidad y seguridad y
-  hacer clic en **Abrir de todos modos**, o
-- quitarle el atributo de cuarentena antes de abrirla:
+## ✦ Qué hace
 
-  ```sh
-  xattr -dr com.apple.quarantine "Printer Utilities.app"
-  ```
+Las impresoras de tickets como la Gainscha G80 traen herramientas que solo funcionan en Windows. Printer Utilities recrea G80 Utility y POS Printer Test en Swift y SwiftUI. Puedes comunicarte directamente con la impresora desde una Mac sin necesidad de una PC con Windows, una máquina virtual, un driver ni los programas del fabricante.
 
-Para distribuirla sin estos pasos hace falta un certificado Developer ID Application y
-notarizarla con Apple.
+|   |   |
+|---|---|
+| **Inicio** | La app se abre aquí, sin conexión. No envía nada hasta que haces clic. Cada tarjeta usa los mismos comandos que las herramientas completas y muestra solo los controles disponibles para la impresora seleccionada. |
+| **Red** | Busca impresoras en la red local, comprueba la conexión y cambia la dirección IP. En una G80 puedes leer la dirección actual y en una POS puedes configurar el DHCP. |
+| **Pitido** | Activa o desactiva el zumbador y el pitido al cortar el papel. |
+| **Caracteres** | Elige un juego de caracteres por idioma e imprime una muestra. |
+| **Papel y corte** | Ajusta el ancho del papel, la densidad de impresión y el corte automático. |
+| **Prueba** | Imprime una página de prueba, corta el papel o abre el cajón. |
+| **Avanzado** | Abre cualquiera de las dos herramientas completas en la barra lateral. Ambas comparten la barra de conexión y la consola hexadecimal con Inicio. |
+| **Idioma** | Usa el idioma del sistema o elige inglés o español en Configuración (⌘,) y reinicia la app. |
 
-## Conexiones
+En una G80, **Leer configuración** llena las tarjetas con los valores actuales. Inicio vuelve a leer cada valor después de cambiarlo. Una impresora POS no permite consultar esos ajustes, así que Inicio muestra el valor enviado. La [lista de comandos de Inicio](docs/home.md) detalla qué envía cada tarjeta.
 
-| Conexión | Qué necesita |
-| --- | --- |
-| USB | Una impresora que aparezca como dispositivo USB de clase impresora. Si no se puede abrir porque el sistema de impresión de macOS la tiene tomada, elimina la impresora en Configuración del Sistema › Impresoras y escáneres o espera a que terminen sus trabajos, y vuelve a intentarlo. |
-| Serie | Un adaptador USB a serie o un puerto que aparezca como `/dev/cu.*`. La velocidad y el control de flujo se eligen en la barra de conexión. |
-| Red | La dirección IPv4 de la impresora. La impresión usa el puerto TCP 9100; Monitor de red y Nueva IP / Nuevo ID usan el puerto 4000. macOS pide permiso una vez para acceder a dispositivos de la red local. |
-| IP automática | Envía una difusión UDP en la red local para encontrar impresoras y luego cambia la dirección de la que elijas. Usa el mismo permiso de red local. |
-| Firmware (G80) | La impresora en modo cargador de arranque, que aparece como dispositivo USB HID con ID de fabricante 28E9 e ID de producto 028B. |
-| Imprimir con driver | Una cola de impresión para la impresora en Configuración del Sistema › Impresoras y escáneres. |
+## ✦ Un vistazo
 
-La app funciona fuera del App Sandbox para poder abrir directamente los dispositivos USB y
-serie. Los puertos serie y las impresoras de red nunca se seleccionan solos; solo las
-impresoras USB. Dónde guarda cada herramienta sus ajustes se explica en
-[docs/development.md](docs/development.md#settings) (en inglés).
+<table>
+<tr>
+<td width="50%"><b>Inicio</b><br><img src="docs/screenshots/app/es/home.png" alt="La impresora seleccionada y cinco tarjetas para las tareas de todos los días"></td>
+<td width="50%"><b>POS Printer Test</b><br><img src="docs/screenshots/app/es/pos-main.png" alt="Páginas de texto y hexadecimal con las herramientas de red junto al tipo de impresora"></td>
+</tr>
+<tr>
+<td width="50%"><b>G80 Utility · Estadísticas</b><br><img src="docs/screenshots/app/es/g80-4-statistics.png" alt="Contadores, voltaje de alimentación, temperatura del cabezal y pruebas de la impresora"></td>
+<td width="50%"><b>G80 Utility · Actualizar firmware</b><br><img src="docs/screenshots/app/es/g80-5-firmware.png" alt="Cargador de arranque USB y selección del archivo de firmware"></td>
+</tr>
+<tr>
+<td width="50%"><b>POS Printer Test · Avanzado</b><br><img src="docs/screenshots/app/es/pos-advanced.png" alt="Controles para códigos de barras, logos, interruptores DIP y ajustes de papel"></td>
+<td width="50%"><b>Consola hexadecimal</b><br><img src="docs/screenshots/app/es/pos-console.png" alt="Registro de tráfico compartido y campo para enviar hexadecimal debajo de POS Printer Test"></td>
+</tr>
+</table>
 
-## Cómo se hizo
+**G80 Utility** envía texto o hexadecimal una vez o a intervalos. Lee y cambia los ajustes de red, la página de códigos, la velocidad, la densidad, el cortador, el zumbador y los interruptores DIP. Puedes importar o guardar archivos de ajustes, grabar el número de serie, consultar los nombres de Wi-Fi y Bluetooth, y cargar, imprimir o borrar logos NV.
 
-La app reimplementa los dos programas de Windows a partir de un análisis estático de
-interoperabilidad. G80 Utility (un programa .NET) se descompiló y se leyó; POS Printer Test
-(un programa nativo) se desensambló y se leyó, y algunas de sus rutinas de envío se
-ejecutaron en un emulador de CPU, con las llamadas a Windows simuladas, para capturar los
-bytes exactos que producen. Ninguno de los dos programas se ejecutó en Windows y no se
-contactó ninguna impresora. Las especificaciones resultantes están en
-[docs/specs](docs/specs/README.md), y cada control de los originales está relacionado con
-la app en listas de verificación: [G80 Utility](docs/g80-checklist.md) y
-[POS Printer Test](docs/postest-checklist.md), con las diferencias intencionales en
-[desviaciones de G80](docs/g80-deviations.md) y [desviaciones de POS](docs/postest-deviations.md)
-(todo en inglés). En este repositorio no hay programas, gráficos ni código fuente
-descompilado del fabricante. Los archivos de muestra que trae POS Printer Test (los dos
-logos del menú Ejemplos, los tickets que imprime el botón Tradicional y dos textos de
-ejemplo) son originales de este proyecto y cumplen la función de los que trae el programa de
-Windows.
+Consulta el estado en tiempo real o abre **Estadísticas** para ver el voltaje de alimentación, la temperatura del cabezal y los contadores de avance de papel, líneas impresas y cortes. También puedes ver cuántas veces se abrió el cabezal o se acabó el papel. También puedes hacer una autoprueba o indicar cuántos cortes quieres en **Corte continuo**.
 
-## Estructura del proyecto
+**POS Printer Test** imprime hasta tres páginas de texto o hexadecimal. Puedes repetirlas, numerarlas, agregar fecha y hora o enviarlas en bucle con **Envío automático**. Corta el papel, abre el cajón, imprime la autoprueba o restablece los valores de fábrica. Junto al tipo de impresora están **Conectar**, **Ping**, **Monitor de red** e **IP automática**. Puedes revisar el estado de la impresora con **Monitor de red** o cambiar la dirección IP, el ID y la configuración de DHCP.
 
-| Ruta | Contenido |
-| --- | --- |
-| `Apps/PrinterUtilities` | La app: ventana, barra lateral, barra de conexión, consola, configuración, opciones de arranque; vistas de Inicio en `Home/`, de G80 Utility en `G80/` y de POS Printer Test en `POS/` |
-| `Sources/PrinterKit` | Transportes (USB clase impresora, HID, serie, TCP, UDP, CUPS), codecs, ESC/POS, imágenes, registro de tráfico |
-| `Sources/PrinterKitUI` | Vistas SwiftUI compartidas: conexión, consola hexadecimal, botones con confirmación |
-| `Sources/G80Core` | Protocolo G80, parámetros, actualizador de firmware |
-| `Sources/POSTestCore` | Comandos POS, cola de envío, Printer.ini, herramientas de red |
-| `Sources/UtilitiesCore` | La compuerta de conexión que comparten ambas herramientas, detección USB, sugerencia de herramienta |
-| `Sources/PrinterUtilitiesModel` | Los modelos de la app, separados de las vistas para que las pruebas los usen; los de Inicio en `Home/` |
-| `Tests/` | Un target de pruebas por biblioteca |
-| `docs/` | Arquitectura, especificaciones, listas de verificación, capturas; fuentes del ícono y del logo en `brand/` |
-| `Scripts/make-samples.swift` | Dibuja los logos de ejemplo y escribe los tickets de ejemplo |
+La ventana **Avanzado** abre una hoja por tarea. Incluye páginas de códigos, códigos de barras y QR, logos NV, imágenes raster, interruptores DIP para impresoras de 58, 76 y 80 mm, zumbador, densidad, sensibilidad de marca negra, Wi-Fi, Bluetooth, tiques de turno y ahorro de papel.
 
-[docs/architecture.md](docs/architecture.md) explica cómo las dos herramientas comparten una
-impresora y [docs/PrinterKit.md](docs/PrinterKit.md) muestra cómo usar la biblioteca de
-transportes por separado. Los comandos de compilación, los archivos de ajustes y las
-opciones de arranque están en [docs/development.md](docs/development.md) (en inglés).
+[Ver todas las pestañas y hojas en inglés y español](https://github.com/wincrack07/printer-utilities/tree/main/docs/screenshots/app).
 
-## Pruebas
+## ✦ Conexiones
 
-```sh
-swift test      # o: make test
+Elige **USB**, **Serie** o **Red** en la barra superior. La app funciona fuera del App Sandbox para acceder directamente a los dispositivos USB y serie. Solo las impresoras USB se seleccionan automáticamente.
+
+|   |   |
+|---|---|
+| **USB** | Conecta un dispositivo USB de clase impresora. Si macOS lo está usando, espera a que terminen los trabajos de impresión o elimina la impresora en Configuración del Sistema › Impresoras y escáneres y vuelve a intentarlo. |
+| **Serie** | Elige un puerto integrado o un adaptador USB a serie que aparezca como `/dev/cu.*`. Ajusta la velocidad en baudios y el control de flujo en la barra. |
+| **Red** | Ingresa la dirección IPv4 de la impresora. La impresión usa TCP directo en el puerto 9100. POS Printer Test usa el puerto 4000 para Monitor de red, Aplicar nueva IP y Nuevo ID. |
+| **IP automática** | Busca impresoras por difusión UDP y cambia la dirección de la que elijas. La búsqueda y la conexión directa por red usan el mismo permiso de red local que macOS solicita una sola vez. |
+| **Imprimir con driver** | Envía una página de prueba por una cola de impresión de macOS configurada en Impresoras y escáneres. |
+| **Firmware de la G80** | El cargador de arranque de la impresora aparece como dispositivo USB HID con ID de fabricante `28E9` e ID de producto `028B`. |
+
+**La detección USB** lee los descriptores sin abrir la impresora ni enviarle un solo byte. Si no hay una operación en curso, la app cambia a USB y selecciona la impresora que acabas de conectar. Inicio usa los comandos de G80 Utility para una Gainscha G80 y los de POS Printer Test para las demás impresoras de tickets. Si no puede identificarla, te pregunta y recuerda tu elección. Al desconectarla, se detienen las operaciones que la usaban. Si vuelves a conectar la misma impresora, la app la selecciona de nuevo.
+
+## ✦ Ajustes guardados, logos y firmware
+
+**Revisa el nombre de la impresora antes de confirmar.** La app pide confirmación al cambiar un ajuste guardado. Te muestra la impresora y, cuando corresponde, el valor nuevo. Úsala bajo tu propio riesgo.
+
+- **Logos NV.** Asegúrate de tener una copia de los logos actuales. **Cargar logos** puede reemplazarlos todos. Usa una sola conexión y deja la impresora encendida hasta que termine la transferencia.
+- **Firmware de la G80.** Actualiza el firmware solo en una impresora de repuesto que puedas recuperar. Usa el firmware de ese modelo exacto. **Actualizar firmware** espera a que aparezca el cargador de arranque y revisa el archivo HEX. Si hay sumas de verificación incorrectas, registros cortos o datos superpuestos, con huecos o fuera de orden, la app rechaza el archivo e indica la línea. Durante la actualización no puedes cerrar la ventana ni salir de la app.
+- **Transferencias interrumpidas.** Si se interrumpe el envío de una trama de logo o de firmware, la app [pone la impresora en cuarentena](docs/architecture.md#quarantine). Bloquea los envíos a **todas las impresoras**, incluso si cierras y vuelves a abrir la app. Apaga y enciende la impresora afectada y después haz clic en **Reiniciada** en la barra. Los trabajos en cola o periódicos no se reanudan solos.
+
+## ✦ Consola hexadecimal
+
+Abre la consola debajo de cualquiera de las dos herramientas para enviar hexadecimal directo a la impresora seleccionada. Registra los bytes que ambas herramientas envían y reciben, con su hora. Las últimas 5.000 entradas quedan en memoria hasta que borras el registro o cierras la app. Solo se exportan las filas que copias.
+
+- POS Printer Test muestra la cantidad de bytes y oculta los datos cuando un envío contiene una clave o contraseña de Wi-Fi o un PIN de Bluetooth. Esto incluye **Aplicar Wi-Fi**, **Aplicar todo** y **Bluetooth**.
+- G80 Utility omite todo el intercambio al leer o guardar la contraseña de Wi-Fi.
+
+Revisa las filas antes de compartirlas. Las direcciones, los nombres de red y otros datos que escribas en los comandos pueden aparecer tal como los enviaste.
+
+## ✦ Compilación y pruebas
+
+La app requiere macOS 14 o posterior. Usa Xcode con el SDK de macOS y XcodeGen. El desarrollo se hace con Xcode 27.3. [Package.swift](Package.swift) declara Swift tools 5.9.
+
+```bash
+swift test
+make apps
 ```
 
-Las pruebas usan solo archivos de ejemplo, transportes simulados y conexiones de red por
-loopback. Nunca abren un dispositivo conectado ni envían trabajos de impresión. Las
-pruebas están en cinco targets (PrinterKitTests, G80CoreTests, POSTestCoreTests,
-UtilitiesCoreTests y PrinterUtilitiesModelTests); `swift test` muestra el total actual. La [CI](.github/workflows/ci.yml)
-las corre en macOS con cada push y pull request a `main`.
+**`swift test`** (o `make test`) usa datos de prueba, transportes simulados y conexiones de red por loopback. Nunca abre dispositivos conectados ni envía trabajos de impresión. El resultado muestra el total de pruebas de `PrinterKitTests`, `G80CoreTests`, `POSTestCoreTests`, `UtilitiesCoreTests` y `PrinterUtilitiesModelTests`. La [CI](.github/workflows/ci.yml) las ejecuta en macOS con cada push y pull request a `main`.
 
-## Cómo contribuir
+**`make apps`** genera el proyecto de Xcode y copia la compilación Release a `build/Printer Utilities.app`. Usa firma ad hoc y runtime reforzado. La compilación falla si no pasa `codesign --verify --strict`, si falta alguna de las dos arquitecturas (arm64 o x86_64) o si está presente el permiso de depuración (`get-task-allow`).
 
-Lo que más ayuda ahora es un reporte con una impresora real. Abre un
-[issue](https://github.com/wincrack07/printer-utilities/issues) con:
+El [Makefile](Makefile) busca XcodeGen en `/opt/homebrew/bin`. En una Mac Intel usa `make apps XCODEGEN=$(which xcodegen)`.
 
-- marca, modelo y versión de firmware de la impresora (de la página de autoprueba, si la
-  imprime);
-- la conexión (USB, adaptador serie, red), tu Mac y tu versión de macOS;
-- el commit que compilaste;
-- qué hiciste, qué esperabas y qué hizo la impresora;
-- el tráfico de la consola hexadecimal para esa acción (selecciona las filas y cópialas);
-- si cambiaste ajustes, los valores leídos antes y después.
+<details>
+<summary><b>Abrir la app en otra Mac</b></summary>
 
-Empieza por acciones que solo leen (ajustes, contadores y estado) y por imprimir antes de
-guardar ajustes, y no actualices el firmware si no puedes recuperar la impresora.
-[docs/first-hardware-test.es.md](docs/first-hardware-test.es.md) indica los pasos en orden,
-del más seguro al más arriesgado, y qué anotar en cada uno.
+La app no tiene firma de Developer ID Application ni está notarizada por Apple. Gatekeeper puede bloquearla al copiarla a otra Mac. Abre solo una copia de confianza que hayas verificado.
 
-También son bienvenidas las correcciones y los pull requests. Corre `swift test` antes de
-abrir uno; lee [docs/architecture.md](docs/architecture.md) antes de cambiar cómo funcionan
-las conexiones y [AGENTS.md](AGENTS.md) para las convenciones del proyecto.
+- En macOS 14, haz clic derecho en la app en el Finder, elige **Abrir** y confirma.
+- [A partir de macOS 15](https://developer.apple.com/news/?id=saqachfa), intenta abrirla una vez y luego ve a Configuración del Sistema › Privacidad y seguridad y elige [Abrir de todos modos](https://support.apple.com/es-lamr/102445).
 
-## Licencia
+Si compilaste y verificaste la app, también puedes quitarle el atributo de cuarentena. Ejecuta este comando en la carpeta que contiene la app.
 
-[MIT](LICENSE) © 2026 Julio Saldaña
+```bash
+xattr -dr com.apple.quarantine "Printer Utilities.app"
+```
+
+Para distribuirla sin estos pasos se necesita un certificado Developer ID Application y la notarización de Apple.
+
+</details>
+
+## ✦ Cómo se hizo
+
+Las [especificaciones de interoperabilidad](docs/specs/README.md) se basan en la lectura del código .NET descompilado de G80 Utility y del código desensamblado de POS Printer Test, un programa nativo. Para capturar los bytes exactos se ejecutaron algunas rutinas de envío de POS en un emulador de CPU con llamadas a Windows simuladas. Durante el análisis no se ejecutó ninguno de los dos programas en Windows ni se conectó una impresora. Cada comando se comparó con los originales mediante revisión del código y pruebas automatizadas.
+
+| Herramienta | Controles originales | Diferencias intencionales |
+|---|---|---|
+| G80 Utility | [Lista de verificación](docs/g80-checklist.md) | [Diferencias de G80](docs/g80-deviations.md) |
+| POS Printer Test | [Lista de verificación](docs/postest-checklist.md) | [Diferencias de POS](docs/postest-deviations.md) |
+
+**Printer Utilities es un proyecto independiente.** No está afiliado a Gainscha ni a ningún otro fabricante de impresoras, ni cuenta con su respaldo o patrocinio. Los nombres de empresas y productos pertenecen a sus dueños y se usan para identificar las impresoras y herramientas.
+
+El repositorio no incluye binarios, firmware, gráficos, archivos de muestra ni código fuente descompilado del fabricante. Los dos logos del menú **Ejemplos**, los tickets que imprime **Tradicional** y los dos textos de muestra se crearon para este proyecto.
+
+[Licencia MIT](LICENSE) © 2026 Julio Saldaña.
+
+## ✦ Cómo contribuir
+
+Lo que más ayuda ahora es un reporte de una prueba con una impresora real. Sigue en orden la [guía para la primera prueba](docs/first-hardware-test.es.md). Lee los ajustes, los contadores y el estado, y haz una prueba de impresión de una línea antes de guardar cambios. Si algo te sorprende, detente y [abre un issue](https://github.com/wincrack07/printer-utilities/issues) con estos datos.
+
+- Marca, modelo y versión del firmware de la impresora según la página de autoprueba, si está disponible.
+- Conexión o adaptador, modelo de Mac, versión de macOS y commit que compilaste.
+- Qué hiciste, qué esperabas y qué hizo la impresora.
+- Las filas correspondientes de la consola hexadecimal, sin datos privados.
+- Los valores leídos antes y después de cambiar cualquier ajuste.
+
+También son bienvenidas las correcciones y los pull requests. Ejecuta `swift test` antes de abrir un pull request. Consulta las convenciones en [AGENTS.md](AGENTS.md) y lee la [guía de arquitectura](docs/architecture.md) antes de cambiar cómo comparten la impresora las dos herramientas.
+
+La [guía de desarrollo](docs/development.md) explica cómo compilar, dónde están los [archivos de ajustes](docs/development.md#settings) y qué opciones de arranque hay. [PrinterKit](docs/PrinterKit.md) muestra cómo usar la biblioteca de transportes por separado. Estas guías están en inglés.
+
+<details>
+<summary><b>Archivos</b></summary>
+
+```text
+Apps/PrinterUtilities/          ventana, barra lateral, barra de conexión, consola, configuración y opciones de arranque
+├── Home/                       tareas de todos los días
+├── G80/                        vistas de G80 Utility
+└── POS/                        vistas de POS Printer Test
+Sources/
+├── PrinterKit/                 USB de clase impresora, HID, serie, TCP, UDP, CUPS, códecs, ESC/POS, imágenes y registro de tráfico
+├── PrinterKitUI/               vistas SwiftUI compartidas para la conexión, la consola hexadecimal y los botones con confirmación
+├── G80Core/                    protocolo G80, parámetros y actualización de firmware
+├── POSTestCore/                comandos POS, cola de envío, Printer.ini y herramientas de red
+├── UtilitiesCore/              control de conexión compartido, detección USB y sugerencias de herramienta
+└── PrinterUtilitiesModel/      modelos que se prueban por separado de las vistas, con los de las tarjetas en Home/
+Tests/                          cinco targets de pruebas para las bibliotecas
+Scripts/make-samples.swift      dibuja los logos de muestra y genera los tickets
+docs/                           arquitectura, especificaciones, listas de verificación y capturas
+└── brand/                      fuentes del ícono y del logo
+assets/                         banners del README, su código fuente, el script para generarlos y el logo del pie de página
+```
+
+</details>
+
+---
+
+<p align="center">
+  <a href="https://juliosaldana.com"><img src="assets/made-by.png" width="56" alt="Logo de Julio Saldaña"></a><br>
+  <sub>Hecho por <a href="https://juliosaldana.com"><b>Julio Saldaña</b></a> · <a href="LICENSE">MIT</a></sub>
+</p>
