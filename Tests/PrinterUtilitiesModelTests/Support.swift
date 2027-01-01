@@ -1,0 +1,162 @@
+import Foundation
+import POSTestCore
+import PrinterKit
+import PrinterKitUI
+import UtilitiesCore
+@testable import PrinterUtilitiesModel
+
+/// A Printer.ini in a fresh temporary folder, so tests never touch the user's settings.
+func temporarySettingsURL() -> URL {
+    FileManager.default.temporaryDirectory
+        .appendingPathComponent("PrinterUtilitiesModelTests-" + UUID().uuidString, isDirectory: true)
+        .appendingPathComponent("Printer.ini")
+}
+
+/// Poll a main-actor condition for up to three seconds.
+@MainActor
+func eventually(_ timeout: Duration = .seconds(3), _ condition: @MainActor () async -> Bool) async -> Bool {
+    let end = ContinuousClock.now + timeout
+    while ContinuousClock.now < end {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return await condition()
+}
+
+/// One ordered record of everything the fake transports did, across all of them.
+final class Wire: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _events: [String] = []
+    private var _posTargets: [POSTarget] = []
+    private var _deviceTargets: [DeviceTarget] = []
+    /// Replies by request, for scripted printers (for example the G80 probe echo).
+    var respond: @Sendable (Data) -> Data? = { _ in nil }
+    /// Runs inside every `open()`, before the transport counts as open.
+    var openHook: @Sendable (String) async throws -> Void = { _ in }
+
+    func record(_ event: String) { lock.withLock { _events.append(event) } }
+    private var _logged: [String] = []
+    /// Transports that were given a traffic log.
+    var logged: [String] { lock.withLock { _logged } }
+    func recordLogged(_ label: String) { lock.withLock { _logged.append(label) } }
+    var events: [String] { lock.withLock { _events } }
+    var writes: [String] { events.filter { !$0.hasPrefix("open ") && !$0.hasPrefix("close ") } }
+    var posTargets: [POSTarget] { lock.withLock { _posTargets } }
+    var deviceTargets: [DeviceTarget] { lock.withLock { _deviceTargets } }
+
+    var posFactory: POSTransportFactory {
+        { [self] target in
+            lock.withLock { _posTargets.append(target) }
+            return FakeTransport(label: Wire.label(target), wire: self)
+        }
+    }
+
+    var deviceFactory: DeviceTransportFactory {
+        { [self] target in
+            lock.withLock { _deviceTargets.append(target) }
+            return FakeTransport(label: Wire.label(target), wire: self)
+        }
+    }
+
+    static func label(_ target: POSTarget) -> String {
+        switch target {
+        case .usb(let location, let interface, let session, let entry):
+            return String(format: "usb %08X/%d#%d", location ?? 0, interface ?? 0, session ?? 0)
+                + (entry.map { "r\($0)" } ?? "")
+        case .net(let host, let port, _): return "net \(host):\(port)"
+        case .serial(let path, _): return "serial \(path)"
+        }
+    }
+
+    static func label(_ target: DeviceTarget) -> String {
+        switch target {
+        case .usb(let p):
+            return String(format: "usb %08X/%d#%d", p.locationID, p.interfaceNumber, p.sessionID ?? 0)
+                + (p.registryEntryID.map { "r\($0)" } ?? "")
+        case .tcp(let host, let port, _): return "net \(host):\(port)"
+        case .serial(let path, _): return "serial \(path)"
+        }
+    }
+}
+
+/// A transport that records into a ``Wire`` and answers from its script.
+actor FakeTransport: PrinterTransport {
+    nonisolated let endpoint: TransportEndpoint
+    private let label: String
+    private let wire: Wire
+    private var opened = false
+    private var input = Data()
+
+    init(label: String, wire: Wire) {
+        self.label = label
+        self.wire = wire
+        endpoint = TransportEndpoint(kind: .mock, id: label, displayName: label)
+    }
+
+    var isOpen: Bool { opened }
+
+    func open() async throws {
+        if opened { return }
+        try await wire.openHook(label)
+        opened = true
+        wire.record("open \(label)")
+    }
+
+    func close() async {
+        if opened { wire.record("close \(label)") }
+        opened = false
+    }
+
+    func write(_ data: Data, options: WriteOptions) async throws {
+        guard opened else { throw TransportError.notOpen }
+        wire.record("\(label) " + data.map { String(format: "%02X", $0) }.joined(separator: " "))
+        if let reply = wire.respond(data) { input += reply }
+    }
+
+    func read(exactly count: Int, timeout: Duration) async throws -> Data {
+        guard input.count >= count else {
+            throw TransportError.timeout(operation: .read, expected: count, count: input.count, transferred: input)
+        }
+        defer { input.removeFirst(count) }
+        return input.prefix(count)
+    }
+
+    func read(upTo maxCount: Int, timeout: Duration, interByteGap: Duration) async throws -> Data {
+        let n = min(maxCount, input.count)
+        defer { input.removeFirst(n) }
+        return input.prefix(n)
+    }
+
+    func discardInput() async throws { input.removeAll() }
+
+    func exchange(_ request: Data, responseLength: Int, timeout: Duration) async throws -> Data {
+        try await write(request, options: .default)
+        return responseLength == 0 ? Data() : try await read(exactly: responseLength, timeout: timeout)
+    }
+
+    func setTrafficLog(_ log: TrafficLog?) {
+        if log != nil { wire.recordLogged(label) }
+    }
+}
+
+/// Two USB printers with attach order, as discovery reports them.
+let printerA = USBPrinter(vendorID: 0x0416, productID: 0x5011, product: "POS-80 A", locationID: 0x0110_0000,
+                          interfaceNumber: 0, sessionID: 11)
+let printerB = USBPrinter(vendorID: 0x0416, productID: 0x5011, product: "POS-80 B", locationID: 0x0120_0000,
+                          interfaceNumber: 0, sessionID: 12)
+
+/// A Printer.ini selecting a port, an IP and a USB location.
+func iniData(port: POSPort, ip: String = "10.0.0.1", usbLocation: String = "") -> Data {
+    Data("[Printer Address]\r\nIP=\(ip)\r\n[Printer Set]\r\nPort Select=\(port.rawValue)\r\n[Mac]\r\nUSBLocation=\(usbLocation)\r\n".utf8)
+}
+
+/// The app with fake transports and no real discovery.
+@MainActor
+func makeApp(_ wire: Wire, tool: Tool = .pos) -> AppModel {
+    var environment = AppEnvironment()
+    environment.posTransports = wire.posFactory
+    environment.deviceTransports = wire.deviceFactory
+    environment.usbSnapshots = { AsyncStream { $0.finish() } }
+    environment.usbDiscover = { [] }
+    return AppModel(settingsURL: temporarySettingsURL(), tool: tool, environment: environment)
+}

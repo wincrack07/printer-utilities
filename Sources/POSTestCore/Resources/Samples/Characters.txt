@@ -1,0 +1,16 @@
+Character test
+
+Español   á é í ó ú ü ñ  Á É Í Ó Ú Ü Ñ  ¿ ¡
+  ¿Añadió el pingüino azúcar al café? ¡Sí!
+Português ã õ â ê ô à ç  Ã Õ Â Ê Ô À Ç
+  A avó não esqueceu a canção à noite.
+Français  à â æ ç é è ê ë î ï ô œ ù û ü ÿ  « »
+  Noël : l'élève reçoit un cœur en pâte.
+Deutsch   ä ö ü ß  Ä Ö Ü
+  Für Jürgen: süße Äpfel aus dem Großmarkt.
+
+Symbols   € £ ¥ ¢ $ ° ± × ÷ § ¶ © ® µ ½ ¼ ¾ ª º
+Digits    0123456789  1.234,56  1,234.56
+
+
+

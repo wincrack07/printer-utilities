@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: swift test
+    # Package.swift: swift-tools-version 5.9, macOS 13 for the libraries; the app targets
+    # macOS 14. The macOS 26 image's default Xcode (26.x, Swift 6.2 or newer) covers both.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      # Offline tests: fixtures, mock transports and loopback only. No printer, USB or HID
+      # device is opened. Tests that need ICMP or the CUPS scheduler skip themselves on CI
+      # if the runner does not provide them.
+      - name: Test
+        run: swift test

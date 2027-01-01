@@ -1,0 +1,70 @@
+BM cut offset 1015 ptype=0 dir=0 BLMLCUT=20:
+   1D 28 46 04 00 02 00 A0 00 00   |.(F.......|
+BM print-to-cut 1018 ptype=0 dir=0 BLMPRTCUT=20:
+   1D 28 46 04 00 01 00 A0 00 00   |.(F.......|
+BM cut offset 1015 ptype=0 dir=1 BLMLCUT=20:
+   1D 28 46 04 00 02 01 A0 00 00   |.(F.......|
+BM print-to-cut 1018 ptype=0 dir=1 BLMPRTCUT=20:
+   1D 28 46 04 00 01 01 A0 00 00   |.(F.......|
+BM cut offset 1015 ptype=1 dir=0 BLMLCUT=20:
+   1D 28 46 04 00 02 00 00 00 00   |.(F.......|
+BM print-to-cut 1018 ptype=1 dir=0 BLMPRTCUT=20:
+   1D 28 46 04 00 01 00 B6 50 00   |.(F.....P.|
+BM cut offset 1015 ptype=1 dir=1 BLMLCUT=20:
+   1D 28 46 04 00 02 01 00 00 00   |.(F.......|
+BM print-to-cut 1018 ptype=1 dir=1 BLMPRTCUT=20:
+   1D 28 46 04 00 01 01 B6 50 00   |.(F.....P.|
+BM cut offset 1015 ptype=2 dir=0 BLMLCUT=20:
+   1D 28 46 04 00 02 00 A0 00 00   |.(F.......|
+BM print-to-cut 1018 ptype=2 dir=0 BLMPRTCUT=20:
+   1D 28 46 04 00 01 00 A0 00 00   |.(F.......|
+BM cut offset 1015 ptype=2 dir=1 BLMLCUT=20:
+   1D 28 46 04 00 02 01 A0 00 00   |.(F.......|
+BM print-to-cut 1018 ptype=2 dir=1 BLMPRTCUT=20:
+   1D 28 46 04 00 01 01 A0 00 00   |.(F.......|
+BM feed next print 1017 BLMPRTCUT=20:
+   1D 0C   |..|
+   20 20 20 20 20 20 20 20 20 20 CF C2 D2 BB B8 F6 B4 F2 D3 A1 D4 DA B4 CB B4 A6 A3 A1 0A 00 00 00 00 00 00 00 00 00 00 00 00 00   |          ................................|
+   20 20 20 20 20 20 20 20 20 20 20 BE E0 C7 D0 CB BA D6 BD B4 A6 20 32 30 20 6D 6D 0A 00 00 00 00 00 00 00 00 00 00 00 00   |           .......... 20 mm.............|
+BM feed next cut 1016 dir=0 BLMLCUT=20:
+   20 20 20 20 20 20 D7 DF D6 BD B5 BD CF C2 D2 BB B8 F6 C7 D0 D6 BD CE BB D6 C3 B4 A6 C7 D0 D6 BD B2 E2 CA D4 0A 00 00 00   |      ..................................|
+   20 20 20 20 20 20 20 20 20 20 20 BE E0 BA DA B1 EA 28 BD F8 D6 BD B7 BD CF F2 29 B4 A6 20 32 30 20 6D 6D 0A 00 00 00 00   |           ......(........).. 20 mm.....|
+   0A 1D 56 01   |..V.|
+BM feed next cut 1016 dir=1 BLMLCUT=20:
+   20 20 20 20 20 20 D7 DF D6 BD B5 BD CF C2 D2 BB B8 F6 C7 D0 D6 BD CE BB D6 C3 B4 A6 C7 D0 D6 BD B2 E2 CA D4 0A 00 00 00   |      ..................................|
+   20 20 20 20 20 20 20 20 20 20 20 BE E0 BA DA B1 EA 28 CD CB D6 BD B7 BD CF F2 29 B4 A6 20 32 30 20 6D 6D 0A 00 00 00 00   |           ......(........).. 20 mm.....|
+   0A 1D 56 01   |..V.|
+BM print ticket 1083 dir=0 LCUT=20 PRTCUT=20:
+   1D 0C   |..|
+   20 20 20 20 B4 D3 B4 CB B4 A6 CE BB D6 C3 BF AA CA BC B4 F2 D3 A1 2C BE E0 C7 D0 CB BA D6 BD B4 A6 20 32 30 20 6D 6D 0A 00 00 00 00 00 00 00 00 00 00   |    ..................,.......... 20 mm...........|
+   20 20 20 20 C7 D0 D6 BD CE BB D6 C3 3A 20 BE E0 BA DA B1 EA 28 BD F8 D6 BD B7 BD CF F2 29 B4 A6 20 32 30 20 6D 6D 0A 00 00 00 00 00 00 00 00 00 00 00   |    ........: ......(........).. 20 mm............|
+   1D 56 30   |.V0|
+BM print ticket 1083 dir=1 LCUT=20 PRTCUT=20:
+   1D 0C   |..|
+   20 20 20 20 B4 D3 B4 CB B4 A6 CE BB D6 C3 BF AA CA BC B4 F2 D3 A1 2C BE E0 C7 D0 CB BA D6 BD B4 A6 20 32 30 20 6D 6D 0A 00 00 00 00 00 00 00 00 00 00   |    ..................,.......... 20 mm...........|
+   20 20 20 20 C7 D0 D6 BD CE BB D6 C3 3A 20 BE E0 BA DA B1 EA 28 CD CB D6 BD B7 BD CF F2 29 B4 A6 20 32 30 20 6D 6D 0A 00 00 00 00 00 00 00 00 00 00 00   |    ........: ......(........).. 20 mm............|
+   1D 56 30   |.V0|
+BM close 1014:
+   1F 1B 1F 80 04 05 06 66 00   |.......f.|
+   !! ['UcError Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x4027d7']
+BM open 1023:
+   1F 1B 1F 80 04 05 06 44   |.......D|
+   !! ['UcError Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x4027d7']
+BM max len 1067 BLMMAX=300:
+   1F 1B 1F 81 04 05 06 60 09 00   |.......`..|
+   !! ['UcError Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x4027d7']
+BM max width 1025 BLMWITCH=10:
+   1F 1B 1F 82 04 05 06 50 00 00   |.......P..|
+   !! ['UcError Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x4027d7']
+Language 1054 idx2:
+   1F 1B 1F 46 4F 4E 54 02   |...FONT.|
+Replay ON:
+   1F 1B 1F F4 11 22 33 55   |....."3U|
+Replay OFF:
+   1F 1B 1F F4 11 22 33 33   |....."33|
+76BM flag=1 ptype 0 LCUT 20 MAX 300 PRTCUT 20 -> [] ['1D 28 46 04 00 01 00 E3 00 00']
+76BM flag=1 ptype 1 LCUT 20 MAX 300 PRTCUT 20 -> ['1D 28 46 04 00 02 00 8E 00 00'] ['1D 28 46 04 00 01 00 E3 00 00']
+76BM flag=1 ptype 2 LCUT 20 MAX 300 PRTCUT 20 -> ['1D 28 46 04 00 02 00 8E 00 00'] ['1D 28 46 04 00 01 00 E3 00 00']
+76BM flag=1 ptype 0 LCUT 60 MAX 300 PRTCUT 30 -> ['1D 28 46 04 00 02 00 53 06 00'] ['1D 28 46 04 00 01 00 1C 07 00']
+76BM flag=1 ptype 1 LCUT 60 MAX 300 PRTCUT 30 -> ['1D 28 46 04 00 02 00 53 06 00'] ['1D 28 46 04 00 01 00 1C 07 00']
+76BM flag=1 ptype 2 LCUT 60 MAX 300 PRTCUT 30 -> ['1D 28 46 04 00 02 00 53 06 00'] ['1D 28 46 04 00 01 00 1C 07 00']

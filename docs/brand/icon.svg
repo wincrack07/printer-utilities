@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0.000" stop-color="#FFE277"/><stop offset="0.500" stop-color="#FFBF29"/><stop offset="1.000" stop-color="#FFA615"/></linearGradient>
+<linearGradient id="top" x1="0" y1="0" x2="0" y2="1"><stop offset="0.000" stop-color="#55627A"/><stop offset="1.000" stop-color="#354257"/></linearGradient>
+<linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0.000" stop-color="#344054"/><stop offset="1.000" stop-color="#17202F"/></linearGradient>
+<linearGradient id="side" x1="0" y1="0" x2="0" y2="1"><stop offset="0.000" stop-color="#222B3C"/><stop offset="1.000" stop-color="#0D1422"/></linearGradient>
+<linearGradient id="roll" x1="0" y1="0" x2="0" y2="1"><stop offset="0.000" stop-color="#FFFFFF"/><stop offset="0.500" stop-color="#FFFBEA"/><stop offset="1.000" stop-color="#FCE6AE"/></linearGradient>
+<linearGradient id="inside" x1="0" y1="0" x2="0" y2="1"><stop offset="0.000" stop-color="#E49B29"/><stop offset="1.000" stop-color="#FFE196"/></linearGradient>
+<linearGradient id="key" x1="0" y1="0" x2="0" y2="1"><stop offset="0.000" stop-color="#FFB339"/><stop offset="1.000" stop-color="#FF6E20"/></linearGradient>
+</defs>
+<path fill="#0A1019" opacity=".12" transform="translate(0 7)" d="M388 100H636C737 100 787 100 837 131C860 145 879 164 893 187C924 237 924 287 924 388V636C924 737 924 787 893 837C879 860 860 879 837 893C787 924 737 924 636 924H388C287 924 237 924 187 893C164 879 145 860 131 837C100 787 100 737 100 636V388C100 287 100 237 131 187C145 164 164 145 187 131C237 100 287 100 388 100Z"/>
+<path fill="url(#tile)" stroke="#101621" stroke-opacity=".14" stroke-width="2" d="M388 100H636C737 100 787 100 837 131C860 145 879 164 893 187C924 237 924 287 924 388V636C924 737 924 787 893 837C879 860 860 879 837 893C787 924 737 924 636 924H388C287 924 237 924 187 893C164 879 145 860 131 837C100 787 100 737 100 636V388C100 287 100 237 131 187C145 164 164 145 187 131C237 100 287 100 388 100Z"/>
+<path fill="none" stroke="#FFFFFF" stroke-opacity=".23" stroke-width="3" transform="translate(3 3) scale(.99414)" d="M388 100H636C737 100 787 100 837 131C860 145 879 164 893 187C924 237 924 287 924 388V636C924 737 924 787 893 837C879 860 860 879 837 893C787 924 737 924 636 924H388C287 924 237 924 187 893C164 879 145 860 131 837C100 787 100 737 100 636V388C100 287 100 237 131 187C145 164 164 145 187 131C237 100 287 100 388 100Z"/>
+
+<!-- Shallow cast shadow -->
+<path fill="#B9600B" opacity=".46" d="M204 687L809 643V706Q809 727 782 742L628 830Q602 845 570 838L240 762Q204 753 204 723Z"/>
+<!-- Closed thermal printer -->
+<path fill="url(#front)" d="M186 500Q186 456 222 435L391 337Q417 322 451 330L787 407Q838 419 838 470V666Q838 701 803 721L640 814Q611 830 570 821L233 743Q186 733 186 676Z"/>
+<path fill="url(#side)" d="M595 573L823 427Q838 440 838 470V666Q838 701 803 721L640 814Q621 825 595 824Z"/>
+<path fill="url(#top)" d="M186 500Q186 456 222 435L391 337Q417 322 451 330L787 407Q833 417 837 453L643 566Q612 585 566 574L186 487Z"/>
+<path fill="none" stroke="#8390A0" stroke-width="5" stroke-opacity=".8" d="M191 487L566 573Q610 583 644 564L832 455"/>
+<path fill="none" stroke="#0C1220" stroke-width="12" d="M188 558L565 645Q608 655 644 634L836 522"/>
+<path fill="#0C1220" d="M267 451L337 411Q349 404 369 409L654 474Q672 479 657 489L600 523Q585 532 565 528L267 460Q256 457 267 451Z"/>
+<!-- The underside of the curled roll -->
+<path fill="url(#inside)" d="M433 209Q467 172 528 186L731 233C806 250 824 312 821 389L545 326Z"/>
+<path fill="#FFF0C4" d="M721 231C795 240 830 295 821 389L795 383C798 312 781 260 721 231Z"/>
+<!-- Continuous paper -->
+<path fill="url(#roll)" d="M299 461C297 290 354 146 495 178L739 234C622 224 573 359 575 523Z"/>
+
+<!-- Rows on the strip curve away with the paper -->
+<path fill="#283245" d="M432 233L554 261L536 281L413 252ZM391 282L489 305L480 325L381 302ZM534 315L576 325L568 345L526 335ZM370 332L452 351L445 371L363 352ZM516 365L558 375L552 395L510 385Z"/>
+<g transform="matrix(.98 .225 -.135 .995 353 389)" fill="#283245">
+<path d="M0 0H12V50H0ZM20 0H25V50H20ZM33 0H52V50H33ZM59 0H68V50H59ZM78 0H83V50H78ZM90 0H104V50H90ZM115 0H122V50H115ZM128 0H148V50H128ZM155 0H160V50H155ZM169 0H183V50H169ZM190 0H199V50H190Z"/>
+</g>
+<!-- Feed key, lamp and ventilation flutes -->
+<g transform="matrix(.974 .225 0 1 237 599)">
+<rect width="139" height="70" rx="28" fill="#101623"/>
+<rect x="9" y="6" width="120" height="52" rx="21" fill="url(#key)"/>
+<path d="M30 14H108" stroke="#FFCF6D" stroke-linecap="round" stroke-width="5"/>
+<circle cx="287" cy="34" r="21" fill="#101623"/>
+<circle cx="287" cy="34" r="12" fill="#FFCA25"/>
+</g>
+<path fill="none" stroke="#445166" stroke-width="14" stroke-linecap="round" d="M682 678V731M710 662V715M738 646V699M766 630V683M794 614V667"/>
+
+</svg>
