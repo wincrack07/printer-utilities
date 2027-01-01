@@ -217,9 +217,9 @@ swift test      # or: make test
 ```
 
 The tests use fixtures, mock transports and loopback network connections only. They never
-open an attached device or submit a print job. There are 209 tests in five targets:
-PrinterKitTests (47), G80CoreTests (37), POSTestCoreTests (73), UtilitiesCoreTests (21) and
-PrinterUtilitiesModelTests (31). [CI](.github/workflows/ci.yml) runs them on macOS for every
+open an attached device or submit a print job. The tests are in five targets
+(PrinterKitTests, G80CoreTests, POSTestCoreTests, UtilitiesCoreTests and
+PrinterUtilitiesModelTests); `swift test` prints the current count. [CI](.github/workflows/ci.yml) runs them on macOS for every
 push and pull request to `main`.
 
 ## Contributing

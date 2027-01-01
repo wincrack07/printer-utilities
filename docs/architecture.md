@@ -35,8 +35,9 @@ Utility.
 `AppModel` owns one `TrafficLog`, one `PortGate`, one `PrinterConnection`, the
 `USBAutoDetect` model and both tool models. `USBAutoDetect` owns the connection type and the
 USB choice. Printer.ini owns serial port, baud, flow control and printer IP. `AppModel`
-copies both into the `PrinterConnection` that G80 and the console read, and into the POS
-link's target. A change of the POS settings (an import, Port Settings) is applied in one
+copies both into the `PrinterConnection` the bar and the console display; the dispatch
+reads the live selection through `AppModel.resolve(_:)` only when it accepts or checks an
+operation. A change of the POS settings (an import, Port Settings) is applied in one
 direction: the bar follows it without writing back into the settings, and the committed
 settings are copied once (`POSAppModel.settingsCommitted`).
 
@@ -78,63 +79,96 @@ search and Driver Print (CUPS) never touch the selected port and are not gated.
 
 ## The destination is fixed when work is accepted
 
-- **Each POS command carries its destination.** `POSAppModel.request()` resolves the
-  target when a command is accepted and records the generation of the shared printer
-  selection (`POSLink.targetGeneration`, advanced on the main actor whenever the selection
-  changes). When the request's turn comes, `POSLink` compares the generation under its
-  queue and refuses a stale request with `POSLinkError.staleTarget`: nothing is opened or
-  sent, and the status line says the printer changed. AutoSend keeps one request for its
-  whole run, so a change stops it with that message.
-- **Nothing changes the destination under work.** `AppModel.targetLocked` is true while
-  any action, queued POS send, AutoSend, timer, flash or console holds or waits for the
-  gate. The bar (`setKind`, `selectUSB`, `updateSettings`), File › Import Printer.ini and
-  Port Settings are refused meanwhile.
-- **USB follows the live selection only.** The POS USB target comes from the shared
-  choice, not from `[Mac] USBLocation`. Importing a Printer.ini applies its USB location
-  through `USBAutoDetect.select` only if that printer is connected; otherwise the current
-  choice stays and the status says so.
-- **“Any printer” is resolved, then pinned.** The choice (the original's Random USB)
-  resolves to the first listed printer when work is accepted, not when the gate admits it:
-  every G80 action, the interface test with its feed/cut, restart and both timers record
-  the concrete attach synchronously and refuse if it is gone when their turn comes. POS requests, AutoSend, G80
-  actions and timers, and the console all open that printer by port, interface and attach (USB
-  session ID, or the registry entry ID when the device reports none), so another device attached on the same port is refused. A printer
-  with neither ID resolves to nothing and is never used automatically. If the pinned
-  attach leaves, AutoSend, G80's timers and the console stop with a message.
-- **The console holds its lease for its whole connection.** `PrinterConnection` moves
-  through idle, opening, connected and closing with a generation. `AppModel.connectConsole()`
-  takes the lease before the open starts; `disconnectConsole()` (idempotent, also used for
-  window cleanup and unplug) cancels and awaits an open still in flight, closes a transport
-  whose open returns late, and releases the lease only after that. `PrinterConnection`
-  refuses to open or write unless the console's lease is live.
-- **What was read belongs to one printer.** `AppModel` gives G80 a key per interface: the
-  resolved USB attach (ID, session and registry entry), the IP, the serial port and line settings. When the
-  effective key changes, `Model.destinationMayHaveChanged()` clears the read flag, identity,
-  status and counters, and each interface's light when its own key changes. It also clears the form values read from the previous printer
-  (`Model.sources` records, per field, the printer it was read from or a loaded profile).
-  Write selected sends only fields whose source is the current printer or a profile, with
-  the values and key fixed when clicked and checked again after the gate admits it.
-  `AppModel.destinationName` is put in the environment as `printerDestination`, so every
-  `ConfirmedPrinterButton` in both tools names the printer (a USB printer with its serial
-  number, or its location when it has none). When a confirmation opens it takes an
-  immutable `PrinterOperation`: the values shown, the destination name and the
-  `AppModel.destinationPin()` (`printerDestinationPin` in the environment). The confirmed
-  action runs with that pin in `PrinterDestinationPin.current`; POS requests and G80
-  actions use it instead of the live bar, so a change of printer while the alert is open
-  refuses the command. Set New IP, New ID, Auto Set IP's Save, the firmware flash and the
-  console's Send build their whole operation when the alert opens.
-- **Closing the window stops everything that uses a printer.** First, synchronously, the
-  gate is closed (`PortGate.close()`: new requests are refused and waiting ones dropped) and
-  the POS selection generation advances, so no queued or accepted POS command is sent during
-  teardown. Then `AppModel.shutdown()` stops
-  AutoSend, cancels G80's timers and running action, stops Net Monitor and the console,
-  awaits each of them and the work already admitted, closes the POS link's idle port, and only then stops USB discovery,
-  which unplug detection needed until that point. Reopening the window starts discovery
-  again. The window's open and close (`windowOpened()`, `windowClosed()`) run as one serial
-  sequence, so a quick close and reopen starts discovery only after the close has finished.
-- **Temporary destinations queue too.** Auto Set IP's Test Print and Set New IP / New ID
-  over the admin port use `POSLink.sendOnce(_:to:)`, which waits in the same queue, so they
-  never land inside a multi-step transfer.
+Every write to a printer is a `PrinterOperation`
+(`Sources/PrinterUtilitiesModel/Operations.swift:116`). It is built when the button is
+clicked, or when its confirmation opens, and never changes. It holds:
+
+- the destination its transport opens (`PrinterDestination`: one USB attach, host and port,
+  serial port with line settings, one bootloader registry entry, the console's connection,
+  or a datagram host);
+- what that destination was accepted under (`accepted`: each `PrinterSlot` it depends on,
+  with its `PrinterAddress` then) and the window session;
+- the exact bytes, or the fully resolved arguments (`PrinterCommand`: a `POSPayload`, a
+  `G80Command`, the firmware image, the Auto Set IP packet);
+- how the reply is handled (`reply`: G80 reads are published only while the bar still
+  resolves to the operation's `DestinationKey`);
+- the summary its confirmation shows (`detail`), built from the same arguments as the bytes,
+  with credentials redacted.
+
+Only `PrinterDispatch` creates operations (`PrinterOperation.init` is `fileprivate`), and
+only from the live selection or an explicit typed destination:
+
+- **Stable identity.** A USB slot resolves to one attach (location, interface, session ID,
+  registry entry). Listing the same attach again gives an equal value, so the operation
+  stays valid; another attach, host, port or line setting does not. Under “Any printer”
+  the choice resolves when the operation is accepted, so a printer that attaches later and
+  sorts first makes the operation stale. A printer with neither a session nor a registry ID
+  is never routed automatically.
+- **One check.** `PrinterDispatch.admit(_:)` (`Operations.swift:352`) refuses when the
+  task was cancelled, the window closed since acceptance, or any accepted slot now resolves
+  to something else. For a bootloader it lists the bootloaders and requires exactly one,
+  with the recorded registry entry. It runs after gate admission and immediately before the
+  transport is opened or written; the transport is never resolved again.
+- **Attribution.** Every G80 value read from a printer (form fields and their
+  `FieldSource`, identity, model, Wi-Fi name and password, status, counters, interface
+  lights) is published only if the operation's key is still the bar's.
+  `AppModel.destinationChanged()` runs synchronously on every change of the bar
+  (`USBAutoDetect.didChange`, settings, window) and calls
+  `Model.destinationMayHaveChanged()`, which clears all of them when the key changes. Write
+  selected sends only fields whose source is the current printer or a loaded profile.
+- **Confirmations.** `ConfirmedPrinterButton` and `HexConsole` take a `prepare` closure
+  that returns the operation when the alert opens, and a `perform` that runs exactly that
+  operation. The alert shows its `destinationName` and `detail`. The subnet alert of Set New
+  IP carries its operation (`presenting:`), so Send Anyway sends what was confirmed.
+- **Teardown.** Closing the window first closes the gate and calls
+  `PrinterDispatch.beginClosing()`, which starts a new window session. Every operation
+  accepted before, wherever it waits (the gate, the POS FIFO, a timer, the console), is
+  refused at its check. Then `AppModel.shutdown()` stops AutoSend, G80's timers and action,
+  Net Monitor and the console, awaits them, closes the POS link's idle port, and only then
+  stops USB discovery. The window's open and close run as one serial sequence.
+- **Nothing changes the destination under work.** `AppModel.targetLocked` still refuses bar
+  changes, imports and Port Settings while work holds or waits for the gate; the check
+  covers whatever gets past it.
+
+## Write paths
+
+Every function that can cause bytes to reach a printer, and how it is reached. File
+references are to `Sources/`.
+
+| Writer | Takes | Check |
+| --- | --- | --- |
+| `PrinterDispatch.transport(for:at:)` (`PrinterUtilitiesModel/Operations.swift:373`) | an operation; `at:` must be its destination or one of its probes | `AdmittedTransport.open()` (`:589`) runs `admit` on every open, then creates the port |
+| `PrinterDispatch.sendPOS(_:)` (`:433`) → `POSLink.send(_:to:)` (`POSTestCore/POSLink.swift:147`) | a `.pos` operation | `POSRequest.admit` at the request's queue turn (`POSLink.swift:155`), before the held port is reused or a new one opened |
+| `PrinterDispatch.firmwareTransport(_:)` (`:458`) | a `.firmware` operation for one bootloader registry entry | `admit` before the `HIDTransport` for that entry is made |
+| `PrinterDispatch.connectConsole(_:on:)` (`:471`) | a `.consoleConnect` operation | `admit`, then an admitted transport whose writes need a permit |
+| `PrinterDispatch.writeConsole(_:on:)` (`:478`) | a `.consoleWrite` operation for the open connection | `admit`, then the permit for exactly those bytes |
+| `PrinterDispatch.sendDatagram(_:exchange:)` (`:495`) | an `.autoIPSave` operation | `admit` before `AutoIP.save` |
+| `PrinterDispatch.monitorFactory(_:)` (`:506`) | a `.netMonitor` operation | a new admitted transport per reconnect |
+| `PrinterDispatch.connectTest(host:timeout:)` (`:514`) | a typed host | writes nothing: opens and closes TCP |
+
+Callers: G80 `Model.session(_:at:)` (`PrinterUtilitiesModel/G80Model.swift:338`) for every
+action, the interface test's probes and both timers (`timerLoop`, `:829`; `Session` opens
+per transaction, so each tick is checked); `Model.flash` (`:547`); `POSAppModel.run(_:)`
+(`PrinterUtilitiesModel/POSModel.swift:191`) for every POS command, Set New IP, New ID and
+Test Print; AutoSend with one operation for its whole run (`:337`); `POSAppModel.autoIPSave`
+(`:530`); `NetMonitorModel.start` (`PrinterUtilitiesModel/NetMonitorModel.swift:47`);
+`AppModel.connectConsole()` and `runConsole(_:)` (`PrinterUtilitiesModel/AppModel.swift:491`,
+`:516`).
+
+Nothing else can write with live state:
+
+- `PrinterDispatch` keeps the POS link and both transport factories `private`; `AppModel`
+  stores no factory.
+- `POSLink`'s `init`, `send`, `close` and `POSRequest`, `AutoIP.save`, G80Core's
+  `Session.init` and `Updater.init`, and `PrinterConnection.connect(_:)` and
+  `write(_:connection:)` are `package`: the app target cannot reach them. The console's
+  transport also refuses any write without the dispatch's permit.
+- PrinterKit's system transports stay `public` for discovery and the standalone shell; in
+  the app they are constructed only in the dispatch's factories and `hidTransport`.
+- PrinterKitUI's `ConnectionBar` and the `ConsoleWrite` form of `HexConsole` serve the
+  standalone `PrinterShell`; the app uses neither. On the app's connection, `authorize`
+  refuses an open without the console's lease, and the dispatch's transport refuses a write
+  without its permit.
 
 ## USB auto-detection
 
@@ -151,7 +185,8 @@ empty traffic log to show it.
   is running (gate busy, a tool busy, a timer, AutoSend or the console) it is only listed.
 - **Unplug.** If the selected printer goes, the selection is cleared, a status message
   names it, and work that used it stops: G80's monitor and timed send, POS AutoSend and a
-  USB console connection. The POS link loses its target. Nothing is sent.
+  USB console connection. Every operation accepted for it is refused at its check, and the
+  port POS held open for it is closed. Nothing is sent.
 - **Come back.** The same printer (same serial number, or same IDs and port when it has
   none) is selected again.
 - **Tool suggestion.** Each automatic selection shows the tool `ToolSuggestion.tool(for:)`

@@ -228,9 +228,9 @@ swift test      # o: make test
 ```
 
 Las pruebas usan solo archivos de ejemplo, transportes simulados y conexiones de red por
-loopback. Nunca abren un dispositivo conectado ni envían trabajos de impresión. Son 209
-pruebas en cinco targets: PrinterKitTests (47), G80CoreTests (37), POSTestCoreTests (73),
-UtilitiesCoreTests (21) y PrinterUtilitiesModelTests (31). La [CI](.github/workflows/ci.yml)
+loopback. Nunca abren un dispositivo conectado ni envían trabajos de impresión. Las
+pruebas están en cinco targets (PrinterKitTests, G80CoreTests, POSTestCoreTests,
+UtilitiesCoreTests y PrinterUtilitiesModelTests); `swift test` muestra el total actual. La [CI](.github/workflows/ci.yml)
 las corre en macOS con cada push y pull request a `main`.
 
 ## Cómo contribuir

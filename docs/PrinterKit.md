@@ -311,11 +311,14 @@ independently. Both products carry English and Spanish catalogs.
 `disconnect()` is idempotent and also cancels an open in flight: a transport
 whose open returns afterwards is closed and never becomes `transport`.
 Set `authorize` to refuse opens and writes unless the caller holds what it
-needs (Printer Utilities requires the console's gate lease), `resolveUSB`
-to let another model resolve the USB choice, and `transportFactory` to
-substitute transports in tests. `ConfirmedPrinterButton` takes an optional
-`detail` (the value being written) and shows the environment's
-`printerDestination` in its alert.
+needs (Printer Utilities requires the console's gate lease) and `resolveUSB`
+to let another model resolve the USB choice. Opening a transport and writing
+to it are `package`: outside the package, the connection is opened by
+`ConnectionBar` or by the app's own dispatch, and written by `HexConsole`.
+`ConfirmedPrinterButton` and `HexConsole` take a `prepare` closure that
+builds an immutable `PrinterConfirmable` operation when the alert opens (its
+question, detail and destination are shown) and a `perform` closure that
+receives exactly that operation.
 
 Run `make test` for offline packet, image, encoding, discovery and loopback
 tests. Run `make apps` for signed local bundles. Hardware transfers, hot-plug
