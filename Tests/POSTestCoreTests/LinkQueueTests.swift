@@ -310,3 +310,50 @@ final class NVFrameTests: XCTestCase {
         XCTAssertFalse(POSStep(Data([0x0A])).frame)
     }
 }
+
+// MARK: - Frames that fail at their first write
+
+/// A frame whose first write fails may have handed bytes to the printer: the request is told,
+/// before the next queued call runs, and the error has an unknown delivery.
+final class FrameFirstWriteTests: XCTestCase {
+    private actor FailingFirstWrite: PrinterTransport {
+        nonisolated let endpoint = TransportEndpoint(kind: .mock, id: "f", displayName: "f")
+        private var opened = false
+        var isOpen: Bool { opened }
+        func open() async throws { opened = true }
+        func close() async { opened = false }
+        func write(_ data: Data, options: WriteOptions) async throws { throw TransportError.disconnected }
+        func read(exactly count: Int, timeout: Duration) async throws -> Data { Data() }
+        func read(upTo maxCount: Int, timeout: Duration, interByteGap: Duration) async throws -> Data { Data() }
+        func discardInput() async throws {}
+        func exchange(_ request: Data, responseLength: Int, timeout: Duration) async throws -> Data { Data() }
+        func setTrafficLog(_ log: TrafficLog?) {}
+    }
+
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        func set() { lock.withLock { value = true } }
+        var isSet: Bool { lock.withLock { value } }
+    }
+
+    func testAFrameWhoseFirstWriteFailsIsInterruptedWithAnUnknownDelivery() async throws {
+        let link = POSLink(factory: { _ in FailingFirstWrite() })
+        let told = Flag()
+        let request = POSRequest(target: .net(host: "127.0.0.1", port: 9100, connectTimeout: .seconds(1)),
+                                 interrupted: { told.set() }, admit: {})
+        do {
+            try await link.send([POSStep.nv(POSLogo.gsLClearAll)], to: request)
+            XCTFail("reported as sent")
+        } catch let frame as FrameInterrupted {
+            XCTAssertTrue(frame.deliveryUnknown)
+        }
+        XCTAssertTrue(told.isSet, "the request is told, so its printer is quarantined")
+    }
+
+    func testASerialStepGetsTheTimeItsBytesNeedAtTheLineRate() {
+        let slow = SerialConfiguration(baud: 1200)
+        XCTAssertEqual(POSLink.serialDeadline(bytes: 184_327, configuration: slow), .seconds(184_327 / 120 + 10))
+        XCTAssertEqual(POSLink.serialDeadline(bytes: 10, configuration: SerialConfiguration(baud: 9600)), .seconds(10))
+    }
+}

@@ -35,8 +35,9 @@ package struct POSRequest: Sendable {
     /// Told when a frame starts (true) and when it ended (false), so a window close or quit
     /// can wait for it.
     package let frame: (@Sendable (Bool) async -> Void)?
-    /// Told when a frame stopped after its first byte, before the frame counts as ended and
-    /// before the next queued call runs, so work queued behind it can be refused.
+    /// Told when a frame that passed its last check ended without every byte confirmed (any
+    /// failure, even of its first write), before the frame counts as ended and before the next
+    /// queued call runs, so work queued behind it can be refused.
     package let interrupted: (@Sendable () async -> Void)?
 
     /// A request for `target`, sent only while `admit` returns.
@@ -186,9 +187,10 @@ public actor POSLink {
     /// before every step that starts a frame and again after the port is acquired, right
     /// before the write. A frame (a step marked ``POSStep/frame``, with the steps it
     /// ``POSStep/continues``) that passed those checks is sent to the end, with its pauses and
-    /// the connections it opens, even if the caller is cancelled; a transport error or the
-    /// deadline in the middle throws ``FrameInterrupted`` with the frame's bytes written, after
-    /// ``POSRequest/interrupted`` ran. A step whose bytes hold an NV definition or erasure
+    /// the connections it opens, even if the caller is cancelled; any failure after its last
+    /// check (a transport error, the deadline, a serial drain that did not finish) throws
+    /// ``FrameInterrupted``, after ``POSRequest/interrupted`` ran. Over serial a step's deadline
+    /// is at least its bytes at the line rate plus 10 s (``serialDeadline(bytes:configuration:)``). A step whose bytes hold an NV definition or erasure
     /// (``NVDefinition``) is a frame even when it is not marked as one.
     /// Returns the number of bytes written; throws ``POSPartialSend`` when it stopped after a
     /// step was written.
@@ -234,7 +236,7 @@ public actor POSLink {
                             return .failure(error)
                         }
                     }.value
-                    if case .failure(let error) = result, error is FrameInterrupted { await request.interrupted?() }
+                    if case .failure = result { await request.interrupted?() }
                     await request.frame?(false)
                     let sent = try result.get()
                     total += sent
@@ -261,6 +263,10 @@ public actor POSLink {
     private func write(_ step: POSStep, on link: any PrinterTransport, request: POSRequest,
                        options: WriteOptions) async throws -> Int {
         let target = request.target
+        var options = options
+        if case .serial(_, let configuration) = target {
+            options.timeout = max(options.timeout, Self.serialDeadline(bytes: step.data.count, configuration: configuration))
+        }
         do {
             try await link.write(step.data, options: options)
         } catch {
@@ -293,14 +299,24 @@ public actor POSLink {
                 let link = offset == 0 ? first : try await transport(for: request.target, logged: request.redaction == nil)
                 sent += try await write(step, on: link, request: request, options: options)
             } catch let error as FrameInterrupted {
+                if error.deliveryUnknown { throw FrameInterrupted(unknownOf: frameBytes, reason: error.reason) }
                 throw FrameInterrupted(sent: sent + error.sent, total: frameBytes, reason: error.reason)
             } catch {
-                if sent == 0 { throw error }
+                // The first write may have handed bytes to the device before it failed.
+                if sent == 0 { throw FrameInterrupted(unknownOf: frameBytes, reason: error) }
                 throw FrameInterrupted(sent: sent, total: frameBytes, reason: error)
             }
             if step.pause > .zero { try? await Task.sleep(for: step.pause) }
         }
         return sent
+    }
+
+    /// A serial write's deadline: 10 s plus its bytes at the line rate (start, data, parity
+    /// and stop bits), so a large definition at a slow rate can finish and drain.
+    package static func serialDeadline(bytes: Int, configuration: SerialConfiguration) -> Duration {
+        let bits = 1 + configuration.dataBits + (configuration.parity == .none ? 0 : 1) + configuration.stopBits
+        let rate = max(1, configuration.baud / bits)
+        return .seconds(bytes / rate + 10)
     }
 
     private func scheduleIdleClose() {
