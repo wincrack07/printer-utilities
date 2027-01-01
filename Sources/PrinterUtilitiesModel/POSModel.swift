@@ -408,11 +408,14 @@ public enum POSSheet: Identifiable, Hashable {
         autoSendDevice = nil
         autoSendTask = nil
         let completed = String(format: L("AutoSend stopped. Sends completed: %lld."), Int64(sends))
-        if let reason = autoSendStopReason {
+        // A frame that failed is always reported and logged, whatever stopped the run.
+        let frameFailed = error is FrameInterrupted || error is PartialSend
+        if let reason = autoSendStopReason, !frameFailed {
             status = sends > 0 ? reason + " " + completed : reason
         } else if let error {
             if sends > 0 {
                 status = completed + " " + Self.reason(error)
+                log.append(.error, Data(), note: status)
             } else {
                 report(error)
             }

@@ -1,4 +1,5 @@
 import Foundation
+import PrinterKit
 
 /// AutoSend thread of the main window (§2.4): resend the payload every cycle until stopped.
 public enum AutoSend {
@@ -22,6 +23,8 @@ public enum AutoSend {
 
     /// Run until the task is cancelled, a send fails or `limit` sends complete.
     /// The cycle sleep follows each send. Returns the totals and the error that stopped it, if any.
+    /// A send that fails after the task was cancelled still returns its error (a frame that was
+    /// being finished); only the cancellation itself returns none.
     @discardableResult
     public static func run(cycleMilliseconds: Int, payload: Data, limit: Int? = nil,
                            sleeper: any POSSleeper = SystemSleeper(),
@@ -33,7 +36,7 @@ public enum AutoSend {
             do {
                 try await send(payload)
             } catch {
-                return (totals, Task.isCancelled ? nil : error)
+                return (totals, Task.isCancelled && isCancellation(error) ? nil : error)
             }
             totals.count += 1
             totals.bytes += payload.count
@@ -42,6 +45,12 @@ public enum AutoSend {
             do { try await sleeper.sleep(for: .milliseconds(cycle)) } catch { break }
         }
         return (totals, nil)
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if case TransportError.cancelled? = error as? TransportError { return true }
+        return false
     }
 }
 

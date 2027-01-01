@@ -249,6 +249,26 @@ final class SettingsAndFlowTests: XCTestCase {
         XCTAssertEqual(failing.1 as? TransportError, .disconnected)
     }
 
+    /// A send that fails after Stop still reports its error; only the stop itself does not.
+    func testAutoSendReportsAFailureThatEndsAfterStop() async {
+        let failed = Task {
+            await AutoSend.run(cycleMilliseconds: 10, payload: Data([1]), sleeper: FakeSleeper(), send: { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                throw FrameInterrupted(unknownOf: 1, reason: TransportError.disconnected)
+            })
+        }
+        let (_, error) = await failed.value
+        XCTAssertTrue(error is FrameInterrupted)
+        let stopped = Task {
+            await AutoSend.run(cycleMilliseconds: 10, payload: Data([1]), sleeper: FakeSleeper(), send: { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                throw TransportError.cancelled
+            })
+        }
+        let (_, none) = await stopped.value
+        XCTAssertNil(none)
+    }
+
     // MARK: Link flows against MockTransport
 
     func testNETOpensOneConnectionPerWrite() async throws {

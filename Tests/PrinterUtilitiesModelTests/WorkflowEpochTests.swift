@@ -42,4 +42,29 @@ final class WorkflowEpochTests: XCTestCase {
         XCTAssertFalse(wire.writes.contains { $0.hasPrefix("net 127.0.0.3") }, "\(wire.writes)")
         await a.shutdown()
     }
+
+    /// AutoSend stopped while its frame is being written: the frame's failure is still reported
+    /// and logged (finding 8).
+    func testAutoSendReportsAFrameThatFailedAfterStop() async throws {
+        let port = LostCompletionPort()
+        var e = AppEnvironment()
+        e.posTransports = { _ in port }
+        e.defaults = temporaryDefaults()
+        e.usbSnapshots = { AsyncStream { $0.finish() } }
+        e.usbDiscover = { [] }
+        let a = AppModel(settingsURL: temporarySettingsURL(), environment: e)
+        a.updateSettings { $0.port = .net; $0.printerIP = "127.0.0.1" }
+        a.pos.currentTab = ContentBuffer(text: POSHex.format(G80.clearLogo), hexMode: true)
+        a.pos.setAutoSend(true)
+        guard await eventually(.seconds(3), { port.pipe.barrier.entered }) else { port.pipe.barrier.release(); return XCTFail() }
+        a.pos.setAutoSend(false)
+        port.pipe.barrier.release()
+        await a.pos.stopAutoSend()
+        _ = await drain(a.log)
+        let message = "The transfer of 15 bytes stopped before the printer confirmed it."
+        XCTAssertTrue(a.pos.status.hasPrefix(message), a.pos.status)
+        XCTAssertTrue(a.log.entries.contains { $0.note?.hasPrefix(message) == true }, a.log.exportText())
+        XCTAssertEqual(a.restartNeeded, ["127.0.0.1:9100"])
+        await a.shutdown()
+    }
 }
